@@ -37,7 +37,7 @@ this note only says how hoof uses it.
   It reads a host file, then the rule file:
   `cat rules/hoof.host spec/pony-0.78.2/pony-0.78.2.rules | rules2pony > src/sema/cap_rules.pony`.
 - **tools/check-cap-rules** — asks the generated `CapRules` every goal
-  (they must all agree) and compares `Caps` with ponyc 0.61's tables.
+  (they must all agree).
 
 The tools are built by hoof itself with `--unchecked` (proto-pony: no
 type checking, so a type mistake is a crash rather than an error).
@@ -72,10 +72,6 @@ tools/ponyc-cap-goals compiles ponyc's own capability functions and
 finds all 3,509 goals of ⊑, ⊓, ▷ and ⇝ agree.  Against the 0.78.0
 release, 50 differ (main refuses any ephemeral capability in ⊓, and
 reads ephemeral iso and trn fields through iso and trn as ephemeral).
-Against ponyc 0.61's tables, which hoof's run tests were first written
-against, 38 differ (0.78 adapts through iso and trn origins by
-extraction, George Steed's rules); run-rules lists them.
-
 `tools/build-ponyc.sh [REF [DIR]]` builds a ponyc (a tag, or main) on
 apt.llvm.org's LLVM 23.  `tools/ponyc-truth` runs hoof on the
 type-checker tests of that ponyc's sources (extracted by

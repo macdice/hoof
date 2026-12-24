@@ -46,13 +46,8 @@ So the native code takes about 2.5 times as long. The reason, as
 - has no inlining, which Pony needs more than most languages, since
   arithmetic, comparisons and most of builtin are method calls.
 
-**Self-hosting.** hoof can't compile itself yet. With ponyc 0.61's
-builtin it stops on two things:
-- the `F64.bits` intrinsic (and `F32.bits`), which needs a bitcast in
-  the IR, the interpreter and both back ends;
-- a default argument that is a lambda naming the class's type parameter
-  (`Array.contains`'s `{(l: box->A!, r: box->A!): Bool => l is r}`),
-  where lowering can't find `A`.
+**Self-hosting.** (Then hoof couldn't compile itself; it does now,
+against ponyc 0.78.2's builtin: tools/self-host.)
 
 Past those it will meet whatever comes next. Getting through is the
 first step, because hoof built by hoof is the best test there is: about

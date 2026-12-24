@@ -62,7 +62,7 @@ src/x86/      the x86_64 backend (linear scan with live-range holes,
               address folding)
 src/a64/      the aarch64 backend (frame slots; the busiest values in
               callee-saved registers)
-lib/builtin/  hoof's builtin package; hoof_*.pony is the runtime
+lib/builtin/  hoof's runtime (hoof_*.pony), joining ponyc 0.78.2's builtin package
 lib/include/  pony.h: the runtime's small C interface (allocation, sends)
 ```
 
@@ -119,6 +119,8 @@ tools/conformance       # the checker against the shared conformance suite
 tools/bench             # benchmarks against ponyc
 ```
 
-The scripts expect ponyc 0.61 in `/tmp/ponyc-061` (to build hoof) and
-ponyc 0.78's sources and build in `/tmp/ponyc-main` (its packages and
-tests).
+The scripts expect ponyc 0.78.2's sources and build in `/tmp/ponyc-0782`:
+its compiler builds hoof, its packages (builtin included) are what hoof
+compiles against, and its full-program tests are what tools/full-programs
+runs.  hoof's own sources are checked by hoof against the same packages
+(`hoof --check src`).
