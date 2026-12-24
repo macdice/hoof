@@ -1,8 +1,8 @@
 # hoof's runtime: scheduler and garbage collector
 
 **Now (December 2026):** the runtime reaches the operating system
-through the C library (hoof_os.pony wraps it; futex and io_uring, which
-it has no functions for, through syscall(2)), finds names with
+through the C library (hoof_os.pony wraps it; futex, which it has no
+function for, through syscall(2)), finds names with
 getaddrinfo and getnameinfo, gives the runtime functions the standard
 library calls (ponyc 0.78.2's and ponyc main's, net included), and a
 small C interface under libponyrt's names (lib/include/pony.h:
@@ -183,7 +183,7 @@ makes ponyc's runtime a reference to test hoof's against.
 - Worker 0 joins the rest and `pony_start` returns the exit code.
 
 **I/O.**
-- The event layer (`hoof_asio.pony`, epoll/kqueue/io_uring/aio) has no
+- The event layer (`hoof_asio.pony`, epoll/kqueue) has no
   thread of its own: an idle worker waits for events (one at a time),
   and busy workers poll without blocking every 16 full turns, so that
   events aren't held up while every worker runs actors.
@@ -193,18 +193,14 @@ makes ponyc's runtime a reference to test hoof's against.
   with any isn't collected, and while any actor has one the program
   doesn't stop.
 - The runtime functions the standard library calls (`pony_asio_*`,
-  `pony_os_*`) run under the event layer's lock; hoof's own
-  (`hoof_io_*`) take it where they need it.
+  `pony_os_*`) run under the event layer's lock, except a socket's
+  reads and writes, which only its owner makes.
 - A one-shot event watches both directions with one epoll
   registration, and firing for one disarms the other: the waiting
   worker re-arms a direction still wanted and not yet reported at once
   (libponyrt waits for the owner to ask, and an owner told only
   "writeable" may never ask for reads; with two workers, bulk traffic
   both ways stalled).
-- Completion I/O with no copies (`hoof_cio.pony`, `hoof_io_open`,
-  `_give`, `_send`): the kernel receives into blocks the owner gives
-  and sends from the owner's buffers; one io_uring, its descriptor
-  watched by epoll, so the waiting worker reaps it.
 
 ## 5. Memory
 
@@ -633,9 +629,7 @@ frees as it goes.
 Then (December 2026, sockets): a socket's reads and writes
 (`pony_os_recv`, `pony_os_writev`, `pony_os_sendv`) no longer take the
 event layer's lock.  Only the event's owner reads and writes its socket
-and errno is per thread, so the lock is needed only for a socket
-hoof_sockio manages (which `_Net.recv` and `writev` then take
-themselves) and for the event layer's own records.  With a client and
+and errno is per thread; the lock is for the event layer's own records.  With a client and
 server on two workers, every read had waited on the other side's
 write: 215,000 futex calls in `bench/tcpstream`, now 167.  Against
 ponyc 0.78.2 on two workers (best of three):
@@ -648,6 +642,27 @@ ponyc 0.78.2 on two workers (best of three):
 ponyc's tcpmany time is with `--ponyminthreads 2`; by default its
 scheduler suspends a worker and takes 17.9 s.  hoof on one worker does
 tcpmany in 3.2 s, so passing work between its two workers still costs.
-io_uring (`HOOF_ASIO=completion`) is about as fast here as readiness:
-on loopback the copy into the read buffer is the same either way, and
-what completion saves (the EAGAIN round trip) is small next to it.
+
+Completion I/O dropped.  hoof had it two ways: `HOOF_ASIO=completion`
+(io_uring on Linux, aio on FreeBSD; one worker only, sockets copied
+through runtime buffers, hoof_sockio.pony) and hoof_cio.pony (io_uring
+with the kernel receiving into blocks the owner gives and sending from
+its arrays, zero copy from 16 KB, safe with many workers).  Measured on
+programs straight on the runtime, each side as lean as the other, two
+workers, loopback:
+
+| | readiness | io_uring | io_uring, no zero copy |
+|---|---|---|---|
+| 4 GB stream, wall | 1.22 s | 2.05 s | 1.50 s |
+| 4 GB stream, CPU | 1.49 s | 2.12 s | 1.82 s |
+| 200 ping-pong connections, 10^6 round trips | 7.6 s | 10.3 s | |
+
+io_uring made 14 times fewer system calls on the stream (5,778
+io_uring_enter against 77,649 recvfrom and 5,761 writev) but gave it
+back: its ring was watched through epoll (a hop more, not one less),
+and every submission and reaping took the one I/O lock (22,000 futex
+calls).  Zero copy can't help on loopback (the kernel copies for local
+delivery and still sends the notification), and receiving costs the
+kernel's one copy either way.  Under net, with sends and receives as
+net makes them, it was no faster either.  So it went: 1,000 lines and a
+second mode to test.  What it would take to win is in doc/todo.md.

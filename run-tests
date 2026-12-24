@@ -1,9 +1,8 @@
 #!/bin/sh
 # Compile each program in tests/run with ponyc and with hoof, run both,
 # and compare: hoof's output must be ponyc's.  A test with an `input`
-# file gets it on stdin, through a pipe and as a regular file, in each
-# of the runtime's I/O modes (HOOF_ASIO).  A test ponyc can't run here
-# (hoof's own completion I/O) keeps its expected output in `expected`.
+# file gets it on stdin, through a pipe and as a regular file.  A test
+# ponyc can't run here keeps its expected output in `expected`.
 # With TARGET=aarch64, hoof cross-compiles and qemu-aarch64 runs it.
 # Usage: ./run-tests [NAME...]
 cd "$(dirname "$0")"
@@ -43,19 +42,12 @@ for name in $names; do
     fail=$((fail+1)); continue
   fi
   feed timeout 60 $run $w/exe > $w/exe.out 2>&1
-  # Both I/O modes; with input, stdin both a pipe and a regular file.
-  for mode in readiness completion; do
-    HOOF_ASIO=$mode feed timeout 60 $run $w/exe > $w/exe.$mode.pipe 2>&1
-    kinds=pipe
-    if [ -f $d/input ]; then
-      HOOF_ASIO=$mode timeout 60 $run $w/exe < $d/input > $w/exe.$mode.file 2>&1
-      kinds="pipe file"
-    fi
-    for k in $kinds; do
-      cmp -s $w/exe.out $w/exe.$mode.$k ||
-        { echo "(HOOF_ASIO=$mode, stdin a $k)"; cat $w/exe.$mode.$k; } >> $w/exe.out
-    done
-  done
+  # With input, stdin a regular file too (read without events).
+  if [ -f $d/input ]; then
+    timeout 60 $run $w/exe < $d/input > $w/exe.file 2>&1
+    cmp -s $w/exe.out $w/exe.file ||
+      { echo "(stdin a file)"; cat $w/exe.file; } >> $w/exe.out
+  fi
   if ! cmp -s $w/expected $w/exe.out; then
     echo "FAIL $name (output differs)"; diff $w/expected $w/exe.out | head -10 | sed 's/^/    /'
     fail=$((fail+1))

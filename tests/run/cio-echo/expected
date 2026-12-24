@@ -1,4 +1,0 @@
-server: completion blocks 16
-client: echoed 8388608 bytes, sums match
-server: end of stream (0)
-server: closed after 8388608 bytes

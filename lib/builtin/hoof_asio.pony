@@ -1,18 +1,18 @@
 """
 hoof's runtime: the event layer (ponyc calls it ASIO).  Actors ask it to
 watch a file descriptor; it tells them, with an `_event_notify`
-message, when something happened.  It works in one of two modes, chosen
-when the program starts, from `HOOF_ASIO` in the environment:
+message, when something happened: by readiness, as ponyc does (the
+kernel says when a descriptor can be read or written, then the actor
+reads or writes it), with epoll on Linux and kqueue on FreeBSD.
 
-- readiness (the default, and ponyc's way): the kernel says when a
-  descriptor can be read, then the actor reads it.  epoll on Linux,
-  kqueue on FreeBSD.
-- completion: the actor hands the runtime a buffer, the kernel reads
-  into it, and the runtime says when it's done and how much came.
-  io_uring on Linux; aio(4) with completions delivered through kqueue
-  (SIGEV_KEVENT) on FreeBSD.  Readiness still works in this mode: on
-  Linux the epoll descriptor is itself watched through io_uring.
-- auto: completion if the kernel allows it, else readiness.
+(Completion I/O, io_uring and FreeBSD's aio, was tried and dropped in
+December 2026: under net it was no faster, and on lean programs straight
+on the runtime slower, by wall time and CPU, for a 4 GB stream and for
+200 ping-pong connections over loopback.  The kernel's copy dominates a
+stream either way, zero-copy sends can't help on loopback, and a ring
+watched through epoll under the one I/O lock adds a hop.  What it could
+win, with per-worker rings, on real network cards and with kTLS, is in
+doc/todo.md.)
 
 Timers and signals are events too, as in ponyc: a timer fires once,
 `nsec` after it is set (`pony_asio_event_setnsec` sets it again); a
@@ -22,28 +22,14 @@ by epoll; on FreeBSD, kqueue's
 EVFILT_TIMER and EVFILT_SIGNAL (with the signal ignored, which kqueue
 still sees).
 
-`HOOF_ASIO=completion` falls back to readiness, too, when the kernel
-says no (io_uring can be turned off, or forbidden in a container).  On
-FreeBSD, aio is used only for sockets (which it handles natively; other
-kinds go through its daemons' kernel threads): for anything else
-`pony_asio_read` returns false without trying, and the caller reads the
-ordinary way.
-
 The scheduler calls `wait` when no actor has work: it blocks in the
 kernel until an event comes, or returns false if no event can come.
 
 Its state, in the runtime's block (see hoof_rt.pony):
-    48  mode: 0 readiness, 1 completion    52  set up yet?
+    52  set up yet?
    128  events that keep the program alive
-   136  epoll or kqueue descriptor          144  io_uring descriptor
-   152  io_uring: SQ head, tail, mask, array, SQEs (to 192)
-   192  io_uring: CQ head, tail, mask, CQEs (to 224)
-   224  epoll descriptor being watched by io_uring?
-   240  managed sockets by descriptor (hoof_sockio.pony)
-   248  sends in flight
-   228  io_uring: entries queued but not submitted
+   136  epoll or kqueue descriptor
    232  the environment (envp)
-   256  io_uring_setup's parameters (120 bytes)
   1024  fstat's buffer (256 bytes)
   1536  events from epoll_wait or kevent (2048 bytes)
   3584  a kevent to submit (64 bytes)      3648  an epoll_event
@@ -54,9 +40,8 @@ Its state, in the runtime's block (see hoof_rt.pony):
 An event (128 bytes):
      0  owner actor         8  message id (u32)   12  flags (u32)
     16  file descriptor    24  subscribed?        28  noisy?
-    32  nsec, or the signal number     40  FreeBSD: aio safe? (1 yes, 2 no)
+    32  nsec, or the signal number
     44  readable? (u8)                 45  writeable? (u8)
-    48  file offset (FreeBSD aio)                 56  its aiocb
     80  the next event told it's disposable after a wait's batch
 """
 
@@ -68,103 +53,25 @@ primitive _AsioFlags
   fun write(): U32 => 2
   fun timer(): U32 => 4
   fun signal(): U32 => 8
-  fun complete(): U32 => 16
 
 primitive _Asio
   // ---- Setup ----
 
   fun _failed(r: USize): Bool => _Os.failed(r)
 
-  fun mode(): U32 =>
-    setup()
-    _Hoof.load32(_Hoof.state() + 48)
-
   fun setup() =>
     let st = _Hoof.state()
     if _Hoof.load32(st + 52) != 0 then return end
     _Hoof.store32(st + 52, 1)
-    // Completion mode with one worker only: its submissions and waits
-    // aren't made safe for threads yet.
-    let want = if _Sched.many() then U32(0) else _wanted() end
     ifdef freebsd then
       _Hoof.store64(st + 136, _Os.kqueue())
-      // Whether aio takes a file is only known when reading it.
-      if want != 0 then _Hoof.store32(st + 48, 1) end
     else
       // epoll_create1(EPOLL_CLOEXEC)
       _Hoof.store64(st + 136, _Os.epoll_create1(0x80000))
       // An eventfd for waking the event loop, as libponyrt keeps one
       // (EFD_CLOEXEC | EFD_NONBLOCK).
       _Os.eventfd(0, 0x80800)
-      if (want != 0) and _uring_setup() then _Hoof.store32(st + 48, 1) end
     end
-
-  fun _wanted(): U32 =>
-    """What HOOF_ASIO asks for: 0 readiness, 1 completion or auto."""
-    var envp = _Hoof.load64(_Hoof.state() + 232)
-    if envp == 0 then return 0 end
-    while true do
-      let s = _Hoof.load64(envp)
-      if s == 0 then break end
-      if _starts(s, "HOOF_ASIO=") then
-        let v = s + 10
-        if _starts(v, "completion") or _starts(v, "auto") then return 1 end
-        return 0
-      end
-      envp = envp + 8
-    end
-    0
-
-  fun _starts(s: USize, prefix: String): Bool =>
-    let p = prefix.cpointer().usize()
-    var i: USize = 0
-    while i < prefix.size() do
-      if _Hoof.load8(s + i) != _Hoof.load8(p + i) then return false end
-      i = i + 1
-    end
-    true
-
-  fun _mmap(len: USize, fd: USize, off: USize): USize => _Os.mmap_fd(len, fd, off)
-
-  fun uring_setup(): Bool => _uring_setup()
-
-  fun _uring_setup(): Bool =>
-    let st = _Hoof.state()
-    let p = st + 256
-    var i: USize = 0
-    while i < 120 do
-      _Hoof.store8(p + i, 0)
-      i = i + 1
-    end
-    let fd = _Os.uring_setup(256, p)
-    if _failed(fd) then return false end
-    let sq_entries = _Hoof.load32(p).usize()
-    let cq_entries = _Hoof.load32(p + 4).usize()
-    let features = _Hoof.load32(p + 20)
-    let sq_size = _Hoof.load32(p + 40 + 24).usize() + (sq_entries * 4)
-    let cq_size = _Hoof.load32(p + 80 + 20).usize() + (cq_entries * 16)
-    var sq: USize = 0
-    var cq: USize = 0
-    if (features and 1) != 0 then           // IORING_FEAT_SINGLE_MMAP
-      sq = _mmap(if sq_size > cq_size then sq_size else cq_size end, fd, 0)
-      cq = sq
-    else
-      sq = _mmap(sq_size, fd, 0)
-      cq = _mmap(cq_size, fd, 0x8000000)
-    end
-    let sqes = _mmap(sq_entries * 64, fd, 0x10000000)
-    if _failed(sq) or _failed(cq) or _failed(sqes) then return false end
-    _Hoof.store64(st + 144, fd)
-    _Hoof.store64(st + 152, sq + _Hoof.load32(p + 40).usize())
-    _Hoof.store64(st + 160, sq + _Hoof.load32(p + 44).usize())
-    _Hoof.store64(st + 168, _Hoof.load32(sq + _Hoof.load32(p + 48).usize()).usize())
-    _Hoof.store64(st + 176, sq + _Hoof.load32(p + 64).usize())
-    _Hoof.store64(st + 184, sqes)
-    _Hoof.store64(st + 192, cq + _Hoof.load32(p + 80).usize())
-    _Hoof.store64(st + 200, cq + _Hoof.load32(p + 84).usize())
-    _Hoof.store64(st + 208, _Hoof.load32(cq + _Hoof.load32(p + 88).usize()).usize())
-    _Hoof.store64(st + 216, cq + _Hoof.load32(p + 100).usize())
-    true
 
   // ---- Events ----
 
@@ -196,9 +103,6 @@ primitive _Asio
     _Hoof.store64(ev + 32, nsec.usize())
     _Hoof.store64(ev + 120, ev xor _magic())
     if (flags and (_AsioFlags.read() or _AsioFlags.write())) != 0 then
-      // In completion mode, a stream socket's reads and writes are done
-      // by completion underneath (hoof_sockio.pony).
-      if (mode() == 1) and _SockIO.eligible(fd) then _SockIO.attach(ev) end
       _subscribe(ev)
     elseif (flags and _AsioFlags.timer()) != 0 then _timer_start(ev)
     elseif (flags and _AsioFlags.signal()) != 0 then _signal_start(ev)
@@ -353,10 +257,7 @@ primitive _Asio
     let st = _Hoof.state()
     let fd = _Hoof.load64(ev + 16)
     let flags = _Hoof.load32(ev + 12)
-    // A managed socket's reads come from completions, not the kernel's
-    // readiness.
-    let rd = ((flags and _AsioFlags.read()) != 0) and (_SockIO.managed(ev) == 0)
-      and (_Cio.of(ev) == 0)
+    let rd = (flags and _AsioFlags.read()) != 0
     let wr = (flags and _AsioFlags.write()) != 0
     var r: USize = 0
     ifdef freebsd then
@@ -447,17 +348,8 @@ primitive _Asio
   fun _rearm(ev: USize, rd_asked: Bool, wr_asked: Bool) =>
     let st = _Hoof.state()
     let flags = _Hoof.load32(ev + 12)
-    var rd = ((flags and _AsioFlags.read()) != 0) and not get_readable(ev)
-    var wr = ((flags and _AsioFlags.write()) != 0) and not get_writeable(ev)
-    if _Cio.of(ev) != 0 then rd = false end
-    let s = _SockIO.managed(ev)
-    if s != 0 then
-      // Completions say when it can be read, and written once connected;
-      // until then the kernel says when it's writable (connected).
-      _SockIO.resubscribe(s, ev)
-      rd = false
-      if _SockIO.connected(s) then wr = false end
-    end
+    let rd = ((flags and _AsioFlags.read()) != 0) and not get_readable(ev)
+    let wr = ((flags and _AsioFlags.write()) != 0) and not get_writeable(ev)
     let fd' = _Hoof.load64(ev + 16)
     ifdef freebsd then
       let kf: U16 = if _oneshot(ev) then 0x11 else 0x21 end
@@ -504,10 +396,8 @@ primitive _Asio
       end
     end
     // As in ponyc: the event is disposable, and the owner is told it may
-    // destroy it; a completion socket's once the kernel lets go of its
-    // blocks and buffers.
+    // destroy it.
     _Hoof.store32(ev + 12, 0)
-    if (_Cio.of(ev) != 0) and not _Cio.close(ev) then return end
     disposable(ev)
 
   fun disposable(ev: USize) =>
@@ -570,101 +460,11 @@ primitive _Asio
     _Hoof.store32(msg + 28, arg)
     _Rt.pony_sendv(0, _Hoof.load64(ev), msg, msg, true)
 
-  // ---- Completion ----
-
-  fun read(ev: USize, buf: USize, len: USize): Bool =>
-    """
-    Start reading into `buf`; the owner is told `complete` with the
-    byte count (0 at the end or on an error).  False if this can't be
-    done this way.
-    """
-    if (ev == 0) or (mode() != 1) or (_Hoof.load32(ev + 24) == 0) then
-      return false
-    end
-    ifdef freebsd then
-      if not _aio_safe(ev) then return false end
-      var cb = _Hoof.load64(ev + 56)
-      if cb == 0 then
-        cb = _Rt.alloc(160)
-        _Hoof.store64(ev + 56, cb)
-      end
-      _Hoof.store32(cb, _Hoof.load64(ev + 16).u32())       // aio_fildes
-      _Hoof.store64(cb + 8, _Hoof.load64(ev + 48))         // aio_offset
-      _Hoof.store64(cb + 16, buf)                          // aio_buf
-      _Hoof.store64(cb + 24, len)                          // aio_nbytes
-      _Hoof.store32(cb + 80, 3)                            // SIGEV_KEVENT
-      _Hoof.store32(cb + 84, _Hoof.load64(_Hoof.state() + 136).u32())
-      _Hoof.store64(cb + 88, ev)                           // sigev_value
-      not _failed(_Os.aio_read(cb))
-    else
-      let sqe = _sqe()
-      _Hoof.store8(sqe, 22)                                // IORING_OP_READ
-      _Hoof.store32(sqe + 4, _Hoof.load64(ev + 16).u32())
-      _Hoof.store64(sqe + 8, USize.max_value())            // current position
-      _Hoof.store64(sqe + 16, buf)
-      _Hoof.store32(sqe + 24, len.u32())
-      _Hoof.store64(sqe + 32, ev)
-      true      // submitted with the next wait, in the same system call
-    end
-
-  fun _aio_safe(ev: USize): Bool =>
-    """
-    FreeBSD: whether aio should read this descriptor.  Only sockets, which
-    FreeBSD's aio handles natively.  Everything else goes through the aio
-    daemons' kernel threads: pipes, FIFOs and terminals are "unsafe"
-    (refused unless vfs.aio.enable_unsafe=1, and then each waiting read
-    holds a thread), and regular files tie up a thread per read too.
-    Those are read the ordinary way.  Decided once per event, from fstat.
-    """
-    var kind = _Hoof.load32(ev + 40)
-    if kind == 0 then
-      let buf = _Hoof.state() + 1024
-      let fmt = _mode(_Hoof.load64(ev + 16)) and 0xF000
-      kind = if fmt == 0xC000 then 1 else 2 end
-      _Hoof.store32(ev + 40, kind)
-    end
-    kind == 1
-
-  fun sqe(): USize => _sqe()
-
-  fun notify(ev: USize, flags: U32, arg: U32) => _notify(ev, flags, arg)
-
-  fun epoll_level(ev: USize, fd: USize) =>
-    """Watch a descriptor for reading, level-triggered (the io_uring's)."""
-    _epoll_ctl(ev, fd, 1)
-
-  fun resubscribe_write_only(ev: USize) =>
-    """A socket whose reads are completions now: epoll for writes only."""
-    if (_Hoof.load32(ev + 12) and _AsioFlags.write()) == 0 then
-      _Os.epoll_ctl(_Hoof.load64(_Hoof.state() + 136), 2, _Hoof.load64(ev + 16),
-        _Hoof.state() + 3648)
-    else
-      _subscribe(ev)
-    end
-
-  fun _sqe(): USize =>
-    """The next submission queue entry, cleared and queued."""
-    let st = _Hoof.state()
-    let tail_p = _Hoof.load64(st + 160)
-    let tail = _Hoof.load32(tail_p).usize()
-    let idx = tail and _Hoof.load64(st + 168)
-    let sqe = _Hoof.load64(st + 184) + (idx * 64)
-    var i: USize = 0
-    while i < 64 do
-      _Hoof.store8(sqe + i, 0)
-      i = i + 1
-    end
-    _Hoof.store32(_Hoof.load64(st + 176) + (idx * 4), idx.u32())
-    _Hoof.store32(tail_p, (tail + 1).u32())
-    _Hoof.store32(st + 228, _Hoof.load32(st + 228) + 1)
-    sqe
-
   // ---- Waiting ----
 
   fun live(): Bool =>
-    """Can an event still come: live events, or sends still flushing?"""
-    let st = _Hoof.state()
-    (_Hoof.load64(st + 128) != 0) or (_Hoof.load64(st + 248) != 0)
+    """Can an event still come: are there live events?"""
+    _Hoof.load64(_Hoof.state() + 128) != 0
 
   fun watched(): Bool =>
     """Events subscribed that don't keep the program alive (and with
@@ -684,12 +484,10 @@ primitive _Asio
       _Sched.io_unlock()
       return false
     end
-    let st = _Hoof.state()
     ifdef freebsd then
       _wait_kqueue(true)
     else
-      if _Hoof.load32(st + 48) == 1 then _wait_uring(true)
-      else _wait_epoll(if _Sched.many() then 100 else -1 end) end
+      _wait_epoll(if _Sched.many() then 100 else -1 end)
     end
     _Sched.io_unlock()
     true
@@ -707,12 +505,7 @@ primitive _Asio
     _Sched.io_lock()
     let st = _Hoof.state()
     if live() or (_Hoof.load64(st + 3920) != 0) then
-      ifdef freebsd then
-        _wait_kqueue(false)
-      else
-        if _Hoof.load32(st + 48) == 1 then _wait_uring(false)
-        else _wait_epoll(0) end
-      end
+      ifdef freebsd then _wait_kqueue(false) else _wait_epoll(0) end
     end
     _Sched.io_unlock()
 
@@ -730,11 +523,6 @@ primitive _Asio
     while i < n do
       let e = buf + (i * _Os.epoll_event_size())
       let ev = _Hoof.load64(e + _Os.epoll_data())
-      if ev == _Cio.ring_event() then                     // the io_uring
-        _reap()
-        i = i + 1
-        continue
-      end
       // Readable, or closed, or failed: the read will tell which.
       if ((_Hoof.load32(e) and 0x201D) != 0) and (_Hoof.load32(ev + 24) != 0)
       then
@@ -779,63 +567,6 @@ primitive _Asio
       i = i + 1
     end
 
-  fun _wait_uring(block: Bool) =>
-    let st = _Hoof.state()
-    let fd = _Hoof.load64(st + 144)
-    if _Hoof.load32(st + 224) == 0 then
-      // Watch the epoll descriptor too, for readiness events.
-      let sqe = _sqe()
-      _Hoof.store8(sqe, 6)                                 // IORING_OP_POLL_ADD
-      _Hoof.store32(sqe + 4, _Hoof.load64(st + 136).u32())
-      _Hoof.store32(sqe + 28, 1)                           // POLLIN
-      _Hoof.store32(st + 224, 1)
-    end
-    // Submit what's queued and wait for a completion, in one call.
-    let r = _Os.uring_enter(fd, _Hoof.load32(st + 228).usize(),
-      if block then 1 else 0 end, 1)
-    if not _failed(r) then
-      _Hoof.store32(st + 228, _Hoof.load32(st + 228) - r.u32())
-    end
-    let head_p = _Hoof.load64(st + 192)
-    let tail = _Hoof.load32(_Hoof.load64(st + 200))
-    var head = _Hoof.load32(head_p)
-    while head != tail do
-      let cqe = _Hoof.load64(st + 216)
-        + ((head.usize() and _Hoof.load64(st + 208)) * 16)
-      let ev = _Hoof.load64(cqe)
-      let res = _Hoof.load32(cqe + 8).i32()
-      if (ev and 15) >= 5 then
-        _Cio.completed(ev, res, _Hoof.load32(cqe + 12))
-      elseif ev == 0 then
-        _Hoof.store32(st + 224, 0)
-        _wait_epoll(0)
-      elseif (ev and 15) != 0 then
-        _SockIO.completed(ev, res.i64())                 // a socket's I/O
-      elseif _Hoof.load32(ev + 24) != 0 then
-        _notify(ev, _AsioFlags.complete(), if res < 0 then 0 else res.u32() end)
-      end
-      head = head + 1
-    end
-    _Hoof.store32(head_p, head)
-
-  fun _reap() =>
-    """The io_uring's completions, read without waiting (lock held)."""
-    let st = _Hoof.state()
-    let head_p = _Hoof.load64(st + 192)
-    var tail = _Hoof.load32(_Hoof.load64(st + 200))
-    var head = _Hoof.load32(head_p)
-    while head != tail do
-      let cqe = _Hoof.load64(st + 216)
-        + ((head.usize() and _Hoof.load64(st + 208)) * 16)
-      let ud = _Hoof.load64(cqe)
-      let res = _Hoof.load32(cqe + 8).i32()
-      let cf = _Hoof.load32(cqe + 12)
-      head = head + 1
-      _Hoof.store32(head_p, head)
-      if (ud and 15) >= 5 then _Cio.completed(ud, res, cf) end
-      if head == tail then tail = _Hoof.load32(_Hoof.load64(st + 200)) end
-    end
-
   fun _wait_kqueue(block: Bool) =>
     let st = _Hoof.state()
     let buf = st + 1536
@@ -859,17 +590,7 @@ primitive _Asio
       let k = buf + (i * 64)
       let ev = _Hoof.load64(k + 24)
       let filter = _Hoof.load8(k + 8).u16() or (_Hoof.load8(k + 9).u16() << 8)
-      if (filter == 0xFFFD) and ((ev and 15) != 0) then    // a socket's aio
-        let got = _Os.aio_return(_Hoof.load64(k))
-        _SockIO.completed(ev, if _failed(got) then -1 else got.i64() end)
-      elseif filter == 0xFFFD then                         // EVFILT_AIO
-        var got = _Os.aio_return(_Hoof.load64(k))
-        if _failed(got) then got = 0 end
-        _Hoof.store64(ev + 48, _Hoof.load64(ev + 48) + got)
-        if _Hoof.load32(ev + 24) != 0 then
-          _notify(ev, _AsioFlags.complete(), got.u32())
-        end
-      elseif _Hoof.load32(ev + 24) == 0 then
+      if _Hoof.load32(ev + 24) == 0 then
         None
       elseif filter == 0xFFFF then                         // EVFILT_READ
         if (_Hoof.load32(ev + 12) and _AsioFlags.read()) != 0 then

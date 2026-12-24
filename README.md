@@ -7,7 +7,7 @@ aarch64 assembly, which the system's compiler driver assembles and links
 with the C library.  Programs run on hoof's own runtime, also written in
 Pony ([doc/runtime.md](doc/runtime.md)): a multithreaded scheduler,
 per-actor heaps with ORCA garbage collection, and an event layer (epoll
-or io_uring on Linux, kqueue or aio on FreeBSD).
+on Linux, kqueue on FreeBSD).
 
 ```
 Pony source -> parse -> type and check -> lower -> hoof IR -> passes
@@ -42,8 +42,8 @@ driver (`aarch64-linux-gnu-gcc`), or `CC`.  `-D` defines a name for
 or another SSL version).  `--check` only checks.  `--builtin` takes
 another builtin package (ponyc's own; hoof's runtime files join it);
 packages are found on `--path` and `PONYPATH`, as ponyc finds them.
-`HOOF_THREADS` sets the number of workers, `HOOF_ASIO=completion` uses
-io_uring or aio, `HOOF_ASM=1` keeps the assembly beside the output.
+`HOOF_THREADS` sets the number of workers, `HOOF_ASM=1` keeps the
+assembly beside the output.
 
 ## Layout
 

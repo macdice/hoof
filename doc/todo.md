@@ -71,43 +71,23 @@ needs a plan.
 
 ## Runtime
 
-- **Completion I/O, the rest** (lib/builtin/hoof_cio.pony has the why).
-  Done: io_uring with a buffer ring per socket of the owner's own blocks,
-  a multishot receive, SENDMSG and SENDMSG_ZC from the owner's buffers,
-  cancellation before "disposable", safe with many workers
-  (tests/run/cio-echo).  Measured (doc/runtime.md, the status): on
-  loopback, `net` on readiness already beats ponyc, and io_uring under
-  it gains little, since the copy into the read buffer is the same
-  either way (net hands its read buffer out by chop, so readiness makes
-  no copy in user space either).  What completion can still win is on
-  the sending side (SEND_ZC: the kernel sends from the application's
-  array instead of copying it), fewer system calls under many sockets,
-  and with registered buffers and kTLS.  Next, in order:
-  1. `net`'s `TCPConnection` on it: a `TCPBackend` method giving a
-     filled buffer (`receive_owned`, with a default body so other
-     backends keep working; ponyc main's `net` is lori, so one change
-     serves both, and could go upstream), hoof carrying the changed
-     files as an overlay of the package until then; a TCP throughput
-     and many-connection benchmark against ponyc.
-  2. Per-core pools: an io_uring per worker, one buffer ring per worker
-     shared by its sockets, its blocks owned by a runtime pseudo-actor
-     and sent to the socket's owner as an `iso` (ORCA counts them back):
-     memory by cores and data in flight, not connections.
-  3. Registered buffers (each pool's region, or the heap's chunks) for
-     SEND_ZC's fixed buffers; sockets as fixed files (direct
-     descriptors from accept).
-  4. kTLS, transmit first: the handshake in user space (rustls, through
-     rustls-ffi, exports the traffic secrets; OpenSSL over memory BIOs
-     can't), then `setsockopt(SOL_TLS)`, and the zero-copy path carries
-     plaintext; network cards with TLS offload encrypt it.  Receiving
-     needs recvmsg's control messages (record types), so it comes after.
-  5. hoof_sockio.pony (copies through runtime buffers, for unchanged
-     libraries) goes once `net` uses hoof_cio.
+- **Completion I/O, if it comes back** (dropped in December 2026:
+  doc/runtime.md has the measurements; the code is in git history,
+  lib/builtin/hoof_cio.pony and hoof_sockio.pony).  It lost to readiness
+  on loopback, for streams and for many small connections.  To win it
+  would need at least: a ring per worker, waited on with io_uring_enter
+  instead of watched through epoll, and no shared lock; a real network
+  card to measure, where SEND_ZC saves the copy of what is written; and
+  then registered buffers and fixed files, and kTLS (rustls exporting
+  the traffic secrets, the kernel or the card doing the records) for
+  zero-copy TLS.  `net` would need a receive that hands over the
+  backend's buffer (`TCPBackend` is a synchronous copy into the
+  connection's own).
 - **Windows**: the Win64 calling convention in the backend (other
   argument registers, shadow space, xmm6-15 kept), COFF through mingw's
   assembler, the runtime on Win32 (threads, VirtualAlloc, files,
-  processes, Winsock DNS), and the event layer on IOCP with Registered
-  I/O for hoof_cio's model; tested under Wine (mingw-w64 cross builds).
+  processes, Winsock DNS), and the event layer by readiness, as ponyc's
+  Windows backend now is; tested under Wine (mingw-w64 cross builds).
 - **A rare crash**: ponyc's child-stdin-when-fd-0-closed died with
   SIGSEGV once in a full run (December 2026).  Probably what the resolve
   test showed more often (one run in five): epoll giving back an event

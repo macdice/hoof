@@ -5,7 +5,7 @@ Each function is the C library's, with its arguments as words; it
 returns what the C function returns, or minus errno on failure (as the
 kernel's system calls do), so callers test `_Os.failed(r)` and compare
 `0 - r` with an error number.  The few calls the C library has no
-function for (futex, io_uring) go through syscall(2), with the number
+function for (futex) go through syscall(2), with the number
 for the target.
 """
 
@@ -16,8 +16,6 @@ use @open[I32](path: USize, flags: I32, mode: U32)
 use @close[I32](fd: I32)
 use @poll[I32](fds: USize, n: U64, timeout: I32)
 use @mmap[USize](addr: USize, len: USize, prot: I32, flags: I32, fd: I32, off: I64)
-use @munmap[I32](addr: USize, len: USize)
-use @munmap[I32](addr: USize, len: USize)
 use @sigprocmask[I32](how: I32, set: USize, old: USize)
 use @kill[I32](pid: I32, sig: I32)
 use @getpid[I32]()
@@ -44,10 +42,6 @@ use @timerfd_settime[I32](fd: I32, flags: I32, value: USize, old: USize)
 use @kqueue[I32]()
 use @kevent[I32](kq: I32, changes: USize, nchanges: I32, events: USize,
   nevents: I32, timeout: USize)
-use @aio_read[I32](cb: USize)
-use @aio_write[I32](cb: USize)
-use @aio_return[ISize](cb: USize)
-use @aio_cancel[I32](fd: I32, cb: USize)
 use @__errno_location[USize]() if linux
 use @__error[USize]() if freebsd
 
@@ -91,12 +85,6 @@ primitive _Os
     let p = @mmap(0, len, 3, anon, -1, 0)
     if p == USize.max_value() then USize(0) - errno().usize() else p end
 
-  fun mmap_fd(len: USize, fd: USize, off: USize): USize =>
-    """A file's pages, shared (with MAP_POPULATE on Linux)."""
-    let flags: I32 = ifdef freebsd then 1 else 0x8001 end
-    let p = @mmap(0, len, 3, flags, fd.i32(), off.i64())
-    if p == USize.max_value() then USize(0) - errno().usize() else p end
-
   // ---- Processes and signals ----
 
   fun sigprocmask(how: I32, set: USize, old: USize): USize =>
@@ -124,17 +112,6 @@ primitive _Os
     end
 
   fun _futex(): I64 => ifdef arm then 98 else 202 end
-
-  // ---- io_uring (the same numbers on every Linux architecture) ----
-
-  fun uring_setup(entries: USize, params: USize): USize =>
-    _r(@syscall(425, entries.u32(), params))
-  fun uring_register(fd: USize, op: USize, arg: USize, n: USize): USize =>
-    _r(@syscall(427, fd.i32(), op.u32(), arg, n.u32()))
-  fun munmap(p: USize, len: USize): USize => _r(@munmap(p, len).i64())
-  fun uring_enter(fd: USize, submit: USize, complete: USize, flags: USize): USize =>
-    _r(@syscall(426, fd.i32(), submit.u32(), complete.u32(), flags.u32(), USize(0),
-      USize(0)))
 
   // ---- Sockets ----
 
@@ -184,13 +161,10 @@ primitive _Os
   fun epoll_event_size(): USize => ifdef x86 then 12 else 16 end
   fun epoll_data(): USize => ifdef x86 then 4 else 8 end
 
-  // ---- Events: kqueue and aio (FreeBSD) ----
+  // ---- Events: kqueue (FreeBSD) ----
 
   fun kqueue(): USize => _r(@kqueue().i64())
   fun kevent(kq: USize, changes: USize, nchanges: USize, evs: USize, nevs: USize,
     timeout: USize): USize
   =>
     _r(@kevent(kq.i32(), changes, nchanges.i32(), evs, nevs.i32(), timeout).i64())
-  fun aio_read(cb: USize): USize => _r(@aio_read(cb).i64())
-  fun aio_write(cb: USize): USize => _r(@aio_write(cb).i64())
-  fun aio_return(cb: USize): USize => _r(@aio_return(cb).i64())

@@ -1516,8 +1516,7 @@ class Gen
       end
       // With threads, the event layer and the sockets it manages are
       // used under the runtime's I/O lock.  Reading and writing a
-      // socket are the owner's alone, and take the lock themselves only
-      // for a socket hoof_sockio manages (hoof_net.pony).
+      // socket are the owner's alone, and need no lock.
       let locked = (prefix.size() == 0)
         and (ext.name.at("pony_asio_") or ext.name.at("pony_os_"))
         and not _IOUnlocked(ext.name)

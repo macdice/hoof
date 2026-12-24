@@ -8,7 +8,7 @@ operating system is reached through the C library (hoof_os.pony).
 
 The parts: the scheduler and actors (hoof_sched.pony), each actor's
 heap (hoof_heap.pony) and its collection (hoof_gc.pony), the event
-layer (hoof_asio.pony), sockets (hoof_net.pony, hoof_sockio.pony),
+layer (hoof_asio.pony), sockets (hoof_net.pony),
 processes, files and options.
 
 The runtime's state lives in a block hoof reserves (`_Hoof.state()`):
@@ -483,10 +483,7 @@ primitive _Rt
   fun pony_asio_event_unsubscribe(ev: USize) => if _Asio.owned(ev) then _Asio.unsubscribe(ev) end
   fun pony_asio_event_resubscribe_read(ev: USize) => if _Asio.owned(ev) then _Asio.resubscribe_read(ev) end
   fun pony_asio_event_destroy(ev: USize) => if _Asio.owned(ev) then _Asio.destroy(ev) end
-  fun pony_asio_mode(): U32 => _Asio.mode()
   fun pony_asio_event_setnsec(ev: USize, nsec: U64) => if _Asio.owned(ev) then _Asio.setnsec(ev, nsec) end
-  fun pony_asio_read(ev: USize, buf: USize, len: USize): Bool =>
-    _Asio.read(ev, buf, len)
   fun pony_asio_event_fd(ev: USize): I32 => if _Asio.owned(ev) then _Asio.fd(ev) else -1 end
   fun pony_asio_event_get_disposable(ev: USize): Bool => _Asio.owned(ev) and _Asio.get_disposable(ev)
   fun pony_asio_event_set_readable(ev: USize, v: Bool) => if _Asio.owned(ev) then _Asio.set_readable(ev, v) end
@@ -564,13 +561,6 @@ primitive _Rt
   fun pony_os_writev(ev: USize, iov: USize, count: I32): USize ? =>
     _Net.writev(ev, iov, count.usize())?
   fun pony_os_writev_max(): I32 => 1024
-
-  // hoof's completion I/O with no copies (hoof_cio.pony).
-  fun hoof_io_open(ev: USize, block: USize): U32 => _Cio.open(ev, block)
-  fun hoof_io_give(ev: USize, id: U32, buf: USize) => _Cio.give(ev, id, buf)
-  fun hoof_io_send(ev: USize, iov: USize, n: I32): U8 =>
-    if not _Asio.owned(ev) then return 2 end
-    _Cio.send(ev, iov, n.usize())
 
   // ---- Terminal, time, files, statistics ----
 
