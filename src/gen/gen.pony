@@ -1515,9 +1515,12 @@ class Gen
         i = i + 1
       end
       // With threads, the event layer and the sockets it manages are
-      // used under the runtime's I/O lock.
+      // used under the runtime's I/O lock.  Reading and writing a
+      // socket are the owner's alone, and take the lock themselves only
+      // for a socket hoof_sockio manages (hoof_net.pony).
       let locked = (prefix.size() == 0)
         and (ext.name.at("pony_asio_") or ext.name.at("pony_os_"))
+        and not _IOUnlocked(ext.name)
       if locked then b.call("", rt("hoof_io_lock"), Array[Operand]) end
       // A runtime function that can raise (as libponyrt's call
       // pony_error()) raises from its wrapper too.
@@ -2607,3 +2610,12 @@ class Gen
     let rc = b.call("i32", rt("pony_get_exitcode"), Array[Operand])
     b.ret(b.ins("select", "i32", [ok; rc; b.c("i32", "-1")]))
     m.funcs.push(f)
+
+primitive _IOUnlocked
+  """Runtime functions that need no I/O lock around them."""
+  fun apply(name: String): Bool =>
+    match name
+    | "pony_os_recv" | "pony_os_recv_4" | "pony_os_writev" | "pony_os_writev_4"
+    | "pony_os_sendv_4" => true
+    else false
+    end

@@ -189,8 +189,18 @@ primitive _Net
     end
 
   fun recv(ev: USize, buf: USize, len: USize): USize ? =>
+    """
+    Called without the I/O lock (only the event's owner reads its
+    socket); a socket hoof_sockio manages is read under it.
+    """
     let s = _SockIO.managed(ev)
-    if s != 0 then return _SockIO.recv(s, buf, len)? end
+    if s != 0 then
+      _Sched.io_lock()
+      let r = try _SockIO.recv(s, buf, len)? else USize.max_value() end
+      _Sched.io_unlock()
+      if r == USize.max_value() then error end
+      return r
+    end
     let r = _Os.recvfrom(_Hoof.load64(ev + 16), buf, len, 0, 0, 0)
     if _Os.failed(r) then
       if _eagain(r) then return 0 end
@@ -200,8 +210,15 @@ primitive _Net
     r
 
   fun writev(ev: USize, iov: USize, count: USize): USize ? =>
+    """As recv: the I/O lock only for a socket hoof_sockio manages."""
     let s = _SockIO.managed(ev)
-    if s != 0 then return _SockIO.writev(s, iov, count)? end
+    if s != 0 then
+      _Sched.io_lock()
+      let r = try _SockIO.writev(s, iov, count)? else USize.max_value() end
+      _Sched.io_unlock()
+      if r == USize.max_value() then error end
+      return r
+    end
     let r = _Os.writev(_Hoof.load64(ev + 16), iov, count)
     if _Os.failed(r) then
       if _eagain(r) then return 0 end

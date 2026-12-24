@@ -5,9 +5,11 @@ io_uring).
 
 Why, when readiness (epoll, kqueue) is what ponyc does everywhere now
 (its Windows backend left overlapped IOCP for readiness in 2026, to
-keep the kernel off its buffers): readiness costs a copy each way and a
-system call per read or write, and completion, done so that the
-buffers stay Pony's, costs neither.  Both net packages (ponyc main's,
+keep the kernel off its buffers): readiness costs a copy of everything
+written and a system call per read or write (receiving costs the
+kernel's one copy into the buffer either way), and completion, done so
+that the buffers stay Pony's, sends from the application's own array
+(zero copy) and gathers system calls into the ring.  Both net packages (ponyc main's,
 which is lori) already give the received bytes away as an
 `Array[U8] iso` and keep what is being written until it's written, so
 the kernel can fill the very array the application gets, and send

@@ -75,7 +75,14 @@ needs a plan.
   Done: io_uring with a buffer ring per socket of the owner's own blocks,
   a multishot receive, SENDMSG and SENDMSG_ZC from the owner's buffers,
   cancellation before "disposable", safe with many workers
-  (tests/run/cio-echo).  Next, in order:
+  (tests/run/cio-echo).  Measured (doc/runtime.md, the status): on
+  loopback, `net` on readiness already beats ponyc, and io_uring under
+  it gains little, since the copy into the read buffer is the same
+  either way (net hands its read buffer out by chop, so readiness makes
+  no copy in user space either).  What completion can still win is on
+  the sending side (SEND_ZC: the kernel sends from the application's
+  array instead of copying it), fewer system calls under many sockets,
+  and with registered buffers and kTLS.  Next, in order:
   1. `net`'s `TCPConnection` on it: a `TCPBackend` method giving a
      filled buffer (`receive_owned`, with a default body so other
      backends keep working; ponyc main's `net` is lori, so one change
@@ -102,8 +109,14 @@ needs a plan.
   processes, Winsock DNS), and the event layer on IOCP with Registered
   I/O for hoof_cio's model; tested under Wine (mingw-w64 cross builds).
 - **A rare crash**: ponyc's child-stdin-when-fd-0-closed died with
-  SIGSEGV once in a full run (December 2026), and not in 550 runs
-  since, alone or loaded.  Not yet explained; a core dump next time.
+  SIGSEGV once in a full run (December 2026).  Probably what the resolve
+  test showed more often (one run in five): epoll giving back an event
+  its owner had just destroyed, fixed by keeping "disposable" back while
+  a worker waits for events (hoof_asio.pony); not seen since.
+- **Two workers slower than one on small messages**: bench/tcpmany
+  takes 4.1 s on two workers and 3.2 s on one.  Waking the other worker
+  for work it then steals, and a connection's actor moving between
+  workers, cost more than the second CPU gives.
 - **Generational or incremental marking.**  When hoof compiles itself,
   marking is about a third of the time, held up by cache misses on a
   large live heap that every collection marks again.

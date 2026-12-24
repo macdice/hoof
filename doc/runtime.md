@@ -629,3 +629,25 @@ Still to do: polls in functions a behaviour calls (ponyc's collecting
 copies, which reach their callers' roots through frames), so that a
 program doing all its work in calls below one behaviour (hoof itself)
 frees as it goes.
+
+Then (December 2026, sockets): a socket's reads and writes
+(`pony_os_recv`, `pony_os_writev`, `pony_os_sendv`) no longer take the
+event layer's lock.  Only the event's owner reads and writes its socket
+and errno is per thread, so the lock is needed only for a socket
+hoof_sockio manages (which `_Net.recv` and `writev` then take
+themselves) and for the event layer's own records.  With a client and
+server on two workers, every read had waited on the other side's
+write: 215,000 futex calls in `bench/tcpstream`, now 167.  Against
+ponyc 0.78.2 on two workers (best of three):
+
+| bench | ponyc | hoof | ratio |
+|---|---|---|---|
+| tcpstream (2 GB, one connection) | 1.28 s | 0.82 s | 0.64 |
+| tcpmany (200 ping-pong connections) | 7.0 s (17.9 s scaling) | 4.1 s | 0.58 |
+
+ponyc's tcpmany time is with `--ponyminthreads 2`; by default its
+scheduler suspends a worker and takes 17.9 s.  hoof on one worker does
+tcpmany in 3.2 s, so passing work between its two workers still costs.
+io_uring (`HOOF_ASIO=completion`) is about as fast here as readiness:
+on loopback the copy into the read buffer is the same either way, and
+what completion saves (the EAGAIN round trip) is small next to it.

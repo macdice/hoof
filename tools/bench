@@ -4,12 +4,13 @@
 # runtime, linked with libc), check that both print the same, and time
 # them: best of RUNS (3) wall-clock runs each.  Prints a table and the
 # geometric mean of hoof's time over ponyc's.
-# PONYC: ponyc 0.78 (/tmp/ponyc-main/build/release/ponyc);
+# PONYC: ponyc 0.78.2 (/tmp/ponyc-0782/build/release/ponyc);
 # PONYC_PKGS: its packages; BENCH_THREADS: workers for both (default 2,
-# --ponymaxthreads); HOOF_FLAGS: more flags for hoof.
+# --ponymaxthreads); HOOF_FLAGS: more flags for hoof.  A program's
+# `flags` file holds flags for both (-D openssl_3.0.x for net).
 here=$(cd "$(dirname "$0")/.." && pwd)
-ponyc=${PONYC:-/tmp/ponyc-main/build/release/ponyc}
-pkgs=${PONYC_PKGS:-/tmp/ponyc-main/packages}
+ponyc=${PONYC:-/tmp/ponyc-0782/build/release/ponyc}
+pkgs=${PONYC_PKGS:-/tmp/ponyc-0782/packages}
 runs=${RUNS:-3}
 threads=${BENCH_THREADS:-2}
 w=/tmp/hoof-bench
@@ -38,9 +39,10 @@ n=0
 for name in $names; do
   d=$here/bench/$name
   [ -f $d/main.pony ] || continue
-  (cd $w && $ponyc -b $name-ponyc $d > $w/$name-ponyc.log 2>&1) ||
+  fl=$(cat $d/flags 2>/dev/null)
+  (cd $w && $ponyc $fl -b $name-ponyc $d > $w/$name-ponyc.log 2>&1) ||
     { echo "$name: ponyc failed"; continue; }
-  $here/build/hoof --emit exe --builtin $pkgs/builtin $HOOF_FLAGS \
+  $here/build/hoof --emit exe --builtin $pkgs/builtin $fl $HOOF_FLAGS \
     -o $w/$name-hoof $d > $w/$name-hoof.log 2>&1 ||
     { echo "$name: hoof failed"; continue; }
   a=$($w/$name-ponyc --ponymaxthreads $threads 2>&1)
