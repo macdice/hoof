@@ -248,7 +248,20 @@ primitive ConstFold
         Operand.const(i.ty, text(r, i.ty))
       | "icmp" =>
         let a0 = i.args(0)?
-        if a0.ty == "ptr" then return None end
+        if a0.ty == "ptr" then
+          // null against null (a poll IdlePolls took away); other
+          // pointers aren't known.
+          let a1 = i.args(1)?
+          if a0.is_const() and a1.is_const() and (a0.text == "null")
+            and (a1.text == "null")
+          then
+            match i.aux
+            | "eq" => return Operand.const("i1", "1")
+            | "ne" => return Operand.const("i1", "0")
+            end
+          end
+          return None
+        end
         let a = match _int(a0) | let x: U128 => x else return None end
         let b = match _int(i.args(1)?) | let x: U128 => x else return None end
         let bits = Layout.bits(a0.ty)
@@ -437,3 +450,108 @@ primitive ThreadBranches
         k = k + 1
       end
     end
+
+primitive IdlePolls
+  """
+  Remove a GC poll from a loop that can't allocate.  A behaviour's loops
+  poll (ponyint_gc_poll) so that a long behaviour can collect; a loop
+  whose every cycle through the poll makes no call (every allocation is
+  a call, pony_alloc and the rest) and passes no other poll has nothing
+  new to collect.  The cycles are the poll's strongly connected region,
+  without the other polls' blocks (a cycle through one of them is polled
+  there) and without the poll's own path for tracing.  Polls go one at a
+  time, so that each removal relies only on polls still there.  The
+  poll's result becomes null; folding and dead code take its branch and
+  tracing blocks away.
+  """
+  fun apply(f: Func) =>
+    let polls = Array[(Block, Instr)]
+    for b in f.blocks.values() do
+      for i in b.instrs.values() do
+        if (i.op == "call") and (i.aux == "ponyint_gc_poll") then polls.push((b, i)) end
+      end
+    end
+    if polls.size() == 0 then return end
+    // Predecessors, for walking backwards.
+    let preds = MapKey[Block, Array[Block]]
+    for b in f.blocks.values() do
+      for i in b.instrs.values() do
+        for t in i.targets.values() do
+          try preds(t)?.push(b) else preds(t) = [b] end
+        end
+      end
+    end
+    let live = SetKey[Block]
+    for (pb, _) in polls.values() do live.set(pb) end
+    for (pb, pi) in polls.values() do
+      if _idle(f, pb, pi, live, preds) then
+        live.unset(pb)
+        _remove(f, pb, pi)
+      end
+    end
+
+  fun _idle(f: Func, pb: Block, pi: Instr, live: SetKey[Block],
+    preds: MapKey[Block, Array[Block]]): Bool
+  =>
+    // Forward from the poll's resume edge (its block ends `cbr tc != 0,
+    // trace, resume`), then backward to the poll; other polls cut both.
+    let resume = try _resume(pb, pi)? else return false end
+    let fwd = SetKey[Block]
+    let work = Array[Block]
+    work.push(resume)
+    while work.size() > 0 do
+      try
+        let b = work.pop()?
+        if fwd.contains(b) or (live.contains(b) and (b isnt pb)) then continue end
+        fwd.set(b)
+        if b is pb then continue end
+        for i in b.instrs.values() do
+          for t in i.targets.values() do work.push(t) end
+        end
+      end
+    end
+    if not fwd.contains(pb) then return true end          // not in a loop
+    let back = SetKey[Block]
+    work.push(pb)
+    while work.size() > 0 do
+      try
+        let b = work.pop()?
+        if back.contains(b) then continue end
+        back.set(b)
+        if live.contains(b) and (b isnt pb) then continue end
+        try for p in preds(b)?.values() do work.push(p) end end
+      end
+    end
+    for b in fwd.values() do
+      if not back.contains(b) then continue end
+      for i in b.instrs.values() do
+        if (i.op == "call") and (i isnt pi) then return false end
+      end
+    end
+    true
+
+  fun _resume(pb: Block, pi: Instr): Block ? =>
+    """The block a poll goes on to when it doesn't collect."""
+    let t = pb.instrs(pb.instrs.size() - 1)?
+    if (t.op != "cbr") or (t.targets.size() != 2) then error end
+    // `cbr (icmp ne tc, null), trace, resume`
+    let cmp = t.args(0)?.reg as Instr box
+    if (cmp.op != "icmp") or (cmp.aux != "ne") then error end
+    if not (cmp.args(0)?.reg is pi) then error end
+    t.targets(1)?
+
+  fun _remove(f: Func, pb: Block, pi: Instr) =>
+    """The poll's result null, wherever it's used: never collecting."""
+    for b in f.blocks.values() do
+      for i in b.instrs.values() do
+        var k: USize = 0
+        while k < i.args.size() do
+          try if i.args(k)?.reg is pi then i.args(k)? = Operand.const("ptr", "null") end end
+          k = k + 1
+        end
+      end
+    end
+    let keep = Array[Instr]
+    for i in pb.instrs.values() do if i isnt pi then keep.push(i) end end
+    pb.instrs.clear()
+    for i in keep.values() do pb.instrs.push(i) end

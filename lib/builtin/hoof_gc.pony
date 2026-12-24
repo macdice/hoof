@@ -454,34 +454,6 @@ primitive _Gc
   // ---- Objects ----
 
   fun trace_object(c: USize, p: USize, t: USize, m: I32) =>
-    // Marking's usual case, at once: the actor's own object, of its own
-    // type, at a slot's start in a small chunk: its traced bit, and its
-    // fields the first time (_mark_local's last case).
-    if (_Hoof.load64(c + 40) == 3) and (m != opaque()) and (t != 0) then
-      let chunk = _PageMap.get(p)
-      if chunk != 0 then
-        let cur = _Hoof.load64(c + 8)
-        let cls = _Hoof.load64(chunk + 16)
-        if (cur != 0) and (_Hoof.load64(chunk) == cur) and (cls < 7)
-          and (_Hoof.load64(p) == t) and (_Hoof.load32(t + 4) != 0)
-        then
-          let base = _Hoof.load64(chunk + 8)
-          let sh = cls + 4
-          let i = (p - base).shr_unsafe(sh)
-          if (base + i.shl_unsafe(sh)) == p then
-            let at = chunk + 64 + i.shr_unsafe(6).shl_unsafe(3)
-            let b = USize(1).shl_unsafe(i and 63)
-            let tw = _Hoof.load64(at)
-            if (tw and b) == 0 then
-              _Hoof.store64(at, tw or b)
-              let f = trace_fn(t)
-              if f != 0 then _push(c, p, f) end
-            end
-            return
-          end
-        end
-      end
-    end
     let cur = _Hoof.load64(c + 8)
     if cur == 0 then return end
     // An object with no size can be at the end of the one it is embedded
@@ -490,21 +462,49 @@ primitive _Gc
     let chunk = _PageMap.get(q)
     let owner = if chunk == 0 then USize(0) else _Hoof.load64(chunk) end
     if owner == 0 then
-      // Not in an actor's heap (made before the actors ran, or static):
-      // only what it refers to counts.
+      // Not in an actor's heap (made before the actors ran, or static: a
+      // primitive): only what it refers to counts.
       if (t != 0) and (m != opaque()) then visit_once(c, p, t) end
       return
     end
-    match _Hoof.load64(c + 40)
+    let mode = _Hoof.load64(c + 40)
+    if (mode == 3) and (owner == cur) then
+      // Marking the actor's own object: its usual cases at once.
+      if m == opaque() then
+        // Kept, its fields not traced (a boxed tuple's box).
+        if _Hoof.load64(chunk + 16) != 8 then _Heap.mark_shallow(chunk, q) end
+        return
+      end
+      // Of its own type, at a slot's start in a small chunk: its traced
+      // bit, and its fields the first time.
+      let cls = _Hoof.load64(chunk + 16)
+      if (t != 0) and (q == p) and (cls < 7) and (_Hoof.load64(p) == t) then
+        let base = _Hoof.load64(chunk + 8)
+        let sh = cls + 4
+        let i = (p - base).shr_unsafe(sh)
+        if (base + i.shl_unsafe(sh)) == p then
+          let at = chunk + 64 + i.shr_unsafe(6).shl_unsafe(3)
+          let b = USize(1).shl_unsafe(i and 63)
+          let tw = _Hoof.load64(at)
+          if (tw and b) == 0 then
+            _Hoof.store64(at, tw or b)
+            let f = trace_fn(t)
+            if f != 0 then _push(c, p, f) end
+          end
+          return
+        end
+      end
+      _mark_local(c, q, t, m)
+      return
+    end
+    match mode
     | 1 =>
       if owner == cur then _send_local(c, cur, p, t, m)
       else _send_remote(c, cur, owner, p, t, m) end
     | 2 =>
       if owner == cur then _recv_local(c, cur, p, t, m)
       else _recv_remote(c, cur, owner, p, t, m) end
-    | 3 =>
-      if owner == cur then _mark_local(c, q, t, m)
-      else _mark_remote(c, cur, owner, p, t, m) end
+    | 3 => _mark_remote(c, cur, owner, p, t, m)
     end
 
   fun _send_local(c: USize, cur: USize, p: USize, t: USize, m: I32) =>

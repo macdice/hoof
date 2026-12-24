@@ -391,3 +391,25 @@ What limits it, from profiles and the generated code:
   cold path is either saved around that call or in memory throughout.
 - **The allocator's hot path** (strings: still about 40% of its
   instructions) and the collector's tracing.
+
+December 2026, measured by CPU time (`tools/bench` now times user plus
+system time on one worker: ponyc 0.78.2 idles up to a second before it
+exits, which wall-clock time counted against it):
+- **GC polls only where a loop can allocate** (src/ir/opt.pony,
+  IdlePolls): after inlining, a poll whose loop, other polls' blocks
+  cut out, makes no call (every allocation is a call) is taken away.
+  The inliner keeps `ponyint_gc_poll` a call so that it can be seen.
+  mandelbrot 0.196 s to 0.173 s (ponyc 0.141 s).
+- **Dynamic calls pass numbers as themselves** (src/gen/fn.pony,
+  DynSig): a vtable slot is a method's name and arity and which of its
+  result and parameters are machine words of which type at the call
+  (`size/0|USize:`), and each type's entry converts for its method.
+  Before, every number went through a vtable boxed: an allocation for
+  each `seq.size()` through ReadSeq.  strings 0.585 s to 0.375 s (ponyc
+  0.37 s).
+- **Boxed tuples with nothing to trace** (a map's `(U64, U64)`) are
+  marked without a visit through the visited set, and trace_object
+  looks the page up once, marking the actor's own objects (opaque ones
+  too) at once.  maps 1.95 s to 1.05 s (ponyc 0.53 s; the rest is
+  collecting inside the one behaviour, which ponyc 0.78.2 doesn't do,
+  for 136 MB at most against its 434 MB).

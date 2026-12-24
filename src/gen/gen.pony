@@ -328,10 +328,13 @@ class Gen
     name
 
   fun ref need_dyn(info: TypeInfo, meth: Method,
-    targs: Array[Type] = Array[Type]): String
+    targs: Array[Type] = Array[Type], sig: String = ""): String
   =>
-    """A wrapper taking and returning everything boxed, for vtables."""
-    let name = fn_name(info.ty, meth, targs, ".dyn")
+    """
+    A vtable entry: everything boxed, but for the machine words the
+    slot's signature names (DynSig).
+    """
+    let name = fn_name(info.ty, meth, targs, ".dyn" + sig)
     if not _done.contains(name) then
       _done.set(name)
       if meth.partial() then partial_fns.set(name) end
@@ -944,7 +947,9 @@ class Gen
               try (let lb = sel.find("[")?; if lb < sl then lb else sl end) else sl end
             else sel.size().isize() end
           let mname: String val = sel.substring(0, mend)
-          let arity = try sel.substring(sel.rfind("/")? + 1).usize()? else 0 end
+          let sigat = try sel.find("|")? else sel.size().isize() end
+          let sig: String val = sel.substring(sigat)
+          let arity = try sel.substring(sel.rfind("/")? + 1, sigat).usize()? else 0 end
           match Lookup.method(prog, info.ent(), mname)
           | let meth0: Method =>
             let meth = Lookup.select(prog, meth0, info.ty, targs)
@@ -960,7 +965,7 @@ class Gen
             then
               let idx = selector(sel)
               if not info.vtable.contains(idx) then
-                info.vtable(idx) = need_dyn(info, meth, targs)
+                info.vtable(idx) = need_dyn(info, meth, targs, sig)
                 added = true
               end
             end
@@ -2146,7 +2151,18 @@ class Gen
     end
 
   fun ref _trace_tuple(b: Builder, ctx: Operand, v: Operand, walk: String) =>
-    b.call("", rt("ponyint_trace_tuple"), [ctx; v; b.sym(walk)])
+    // A box whose elements hold nothing to trace (a map's (U64, U64)):
+    // no walk, so the runtime only marks the box, without visiting it.
+    let empty = try
+        (let tb, _) = box_walks(walk)?
+        var none = true
+        for e in tb.ty.elems.values() do
+          if needs_trace(e) or is_pointer_type(e) then none = false end
+        end
+        none
+      else false end
+    b.call("", rt("ponyint_trace_tuple"),
+      [ctx; v; if empty then b.c("ptr", "null") else b.sym(walk) end])
 
   fun ref box_walk(tb: TupleBox, h: Type): String =>
     """The walk over a box's elements held as `h` (ctx, box)."""

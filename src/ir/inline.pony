@@ -66,7 +66,10 @@ primitive Inline
               // A method whose name ends in _slow is a slow path, kept out of line
               // so that its caller's fast path keeps no callee-saved
               // registers (the heap's allocation).
-              // (And the bit-count shims the x86 backend makes bsf or bsr.)
+              // (And the bit-count shims the x86 backend makes bsf or bsr,
+              // and a loop's GC poll, which IdlePolls must still see as a
+              // call after inlining to take out of loops that can't
+              // allocate.)
               // A call with a constant argument, up to 72 instructions:
               // folding can take much of the body away (an allocation of
               // a known size).
@@ -84,6 +87,7 @@ primitive Inline
                 end
               end
               let is_small = (not i.aux.at("_slow", -5))
+                and (i.aux != "ponyint_gc_poll")
                 and (not i.aux.at("_LlvmShim.ctlz_i"))
                 and (not i.aux.at("_LlvmShim.cttz_i")) and
                 try (sizes(i.aux)? <= limit)

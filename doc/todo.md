@@ -60,6 +60,14 @@ needs a plan.
   register through the fast path.
 - **More allocatable registers**: rax, rcx, rdx and r11 are scratch for
   every template, which leaves five caller-saved registers.
+- **Devirtualisation**: a dynamic call whose receiver's descriptor is
+  known after inlining (allocated there, or returned by a function that
+  always returns one type) could be a direct call and be inlined; the
+  descriptor's vtable entry is a constant.  Worth about 4% of strings
+  now that dynamic calls don't box numbers.
+- **The polls that stay** are calls now (IdlePolls needs to see them):
+  2% of strings.  Inlining them after IdlePolls would give the fast path
+  back.
 - **Accumulator recursion** (`fib(n - 1) + fib(n - 2)`: the second call
   a loop, as LLVM does); fib is hoof's worst benchmark (2.8x).
 - Smaller fixed frame areas (every frame reserves ~0x60 bytes).

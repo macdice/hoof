@@ -429,11 +429,12 @@ primitive _Rt
   fun ponyint_trace_tuple(ctx: USize, p: USize, walk: USize) =>
     """
     A boxed tuple: the box itself is traced as opaque, and its elements by
-    the walk, once per box and walk in a trace (libponyrt's).
+    the walk, once per box and walk in a trace (libponyrt's); no walk
+    (null) when its elements hold nothing to trace.
     """
     if (ctx == 0) or (p == 0) or ((p >> 63) != 0) then return end
     _Gc.trace_object(ctx, p, 0, _Gc.opaque())
-    if _Gc.first_visit(ctx, p, walk) then _Gc.recurse(ctx, p, walk) end
+    if (walk != 0) and _Gc.first_visit(ctx, p, walk) then _Gc.recurse(ctx, p, walk) end
   fun pony_traceknown(ctx: USize, p: USize, desc: USize, mode: I32) =>
     if (ctx == 0) or (p == 0) or ((p >> 63) != 0) then return end
     if _Gc.is_actor_type(desc) then _Gc.trace_actor(ctx, p)

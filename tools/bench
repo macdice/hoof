@@ -2,31 +2,30 @@
 # tools/bench [NAME...]: build each program in bench/ with ponyc 0.78
 # (release, its LLVM and libponyrt) and with hoof (its own back end and
 # runtime, linked with libc), check that both print the same, and time
-# them: best of RUNS (3) wall-clock runs each.  Prints a table and the
-# geometric mean of hoof's time over ponyc's.
+# them: the least CPU time (user + system) of RUNS (3) runs each.
+# Prints a table and the geometric mean of hoof's time over ponyc's.
 # PONYC: ponyc 0.78.2 (/tmp/ponyc-0782/build/release/ponyc);
-# PONYC_PKGS: its packages; BENCH_THREADS: workers for both (default 2,
+# PONYC_PKGS: its packages; BENCH_THREADS: workers for both (default 1,
 # --ponymaxthreads); HOOF_FLAGS: more flags for hoof.  A program's
 # `flags` file holds flags for both (-D openssl_3.0.x for net).
 here=$(cd "$(dirname "$0")/.." && pwd)
 ponyc=${PONYC:-/tmp/ponyc-0782/build/release/ponyc}
 pkgs=${PONYC_PKGS:-/tmp/ponyc-0782/packages}
 runs=${RUNS:-3}
-threads=${BENCH_THREADS:-2}
+threads=${BENCH_THREADS:-1}
 w=/tmp/hoof-bench
 mkdir -p $w
 export PONYPATH=$pkgs
 names=${*:-$(ls $here/bench)}
 
-# Best wall-clock seconds of $runs runs of "$@".
+# Least CPU seconds (user + system) of $runs runs of "$@".  CPU, not
+# wall-clock: ponyc 0.78.2 idles up to a second before it exits.
 best() {
   b=""
   i=0
   while [ $i -lt $runs ]; do
-    s=$(date +%s.%N)
-    "$@" > /dev/null 2>&1
-    e=$(date +%s.%N)
-    t=$(echo "$e - $s" | bc)
+    t=$( { /bin/bash -c "TIMEFORMAT='%U %S'; time \"\$@\" > /dev/null 2>&1" sh "$@"; } 2>&1 |
+      awk '{print $1 + $2}')
     if [ -z "$b" ] || [ $(echo "$t < $b" | bc) -eq 1 ]; then b=$t; fi
     i=$((i + 1))
   done
@@ -50,7 +49,7 @@ for name in $names; do
   ok=same
   [ "$a" = "$b" ] || ok="DIFFERS ($a / $b)"
   tp=$(best $w/$name-ponyc --ponymaxthreads $threads)
-  th=$(best $w/$name-hoof --ponymaxthreads $threads)
+  th=$(HOOF_THREADS=$threads best $w/$name-hoof --ponymaxthreads $threads)
   ratio=$(echo "scale=3; $th / $tp" | bc)
   printf "%-14s %9s %9s %7s  %s\n" $name $tp $th $ratio "$ok"
   logsum=$(echo "scale=6; $logsum + l($th / $tp)" | bc -l)

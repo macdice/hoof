@@ -8,7 +8,7 @@ primitive Passes
   """
   fun pipeline(): Array[String] val =>
     ["unreachable-blocks"; "mem2reg"; "fold"; "unreachable-blocks"; "dce"
-     "inline"; "unreachable-blocks"; "sroa"; "mem2reg"; "fold"; "thread"
+     "inline"; "unreachable-blocks"; "sroa"; "mem2reg"; "idle-polls"; "fold"; "thread"
      "unreachable-blocks"; "dce"]
 
   fun run(m: IrModule, verify: Bool = false, optimise: Bool = true)
@@ -30,6 +30,7 @@ primitive Passes
         | "unreachable-blocks" => UnreachableBlocks(f)
         | "sroa" => ScalarObjects(f)
         | "mem2reg" => Mem2Reg(f)
+        | "idle-polls" => IdlePolls(f)
         | "fold" => ConstFold(f)
         | "thread" => ThreadBranches(f)
         | "dce" => DeadCode(f)
@@ -46,6 +47,7 @@ primitive Passes
     UnreachableBlocks(f)
     ScalarObjects(f)
     Mem2Reg(f)
+    IdlePolls(f)
     ConstFold(f)
     ThreadBranches(f)
     UnreachableBlocks(f)

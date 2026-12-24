@@ -361,12 +361,20 @@ class FnGen
     g.m.funcs.push(f)
 
   fun ref dyn() =>
-    """`T.m.dyn`: the vtable entry, taking and returning boxed values."""
+    """
+    `T.m.dyn`: the vtable entry.  Values come and go boxed, but for the
+    machine words its slot's signature names (DynSig), which come and go
+    as themselves, converted for the method's own types.
+    """
     (let ptypes, let rt) = typer.signature()
+    (let rk, let pks) = DynSig.parse(name)
     let pts = Array[String]
     pts.push("ptr")
-    for p in ptypes.values() do pts.push("ptr") end
-    let f = Func(name, pts, "ptr")
+    for (k, p) in ptypes.pairs() do
+      let pk = try pks(k)? else "_" end
+      pts.push(if pk == "_" then "ptr" else repr(_word_type(pk)) end)
+    end
+    let f = Func(name, pts, if rk == "_" then "ptr" else repr(_word_type(rk)) end)
     f.partial = inst.meth.partial()
     b = Builder(f)
     var this_v = Val(f.param(0), TNominal(inst.self_ty.ent, inst.self_ty.args,
@@ -378,13 +386,21 @@ class FnGen
     args.push(this_v.v)
     var i: USize = 0
     for p in ptypes.values() do
+      let pk = try pks(i)? else "_" end
       // A tuple comes boxed, maybe with other element types than this
       // method's (an interface's (U64, U64) for (Any val, U64)).
-      let a = match Types.lit(p)
-        | let pt: TTuple => _unbox_any(f.param(i + 1), pt).v
+      let a = if pk != "_" then
+          // Another machine word here: a type with a same-named method
+          // that the call's interface isn't, so never called this way.
+          if (DynSig.word(p) != "_") and (DynSig.word(p) != pk) then c(repr(p), "undef")
+          else coerce(Val(f.param(i + 1), _word_type(pk)), p).v end
         else
-          if g.is_word(p) then unbox_val(f.param(i + 1), p).v
-          else f.param(i + 1) end
+          match Types.lit(p)
+          | let pt: TTuple => _unbox_any(f.param(i + 1), pt).v
+          else
+            if g.is_word(p) then unbox_val(f.param(i + 1), p).v
+            else f.param(i + 1) end
+          end
         end
       args.push(a)
       i = i + 1
@@ -395,9 +411,19 @@ class FnGen
     else
       let target = g.need_method(inst.self_ty, inst.meth, inst.meth_args)
       let res = call_fn(repr(rt), target, args, inst.meth.partial())
-      b.ret(coerce(Val(res, rt), TError).v)
+      if rk == "_" then b.ret(coerce(Val(res, rt), TError).v)
+      elseif (DynSig.word(rt) != "_") and (DynSig.word(rt) != rk) then
+        b.ret(c(repr(_word_type(rk)), "undef"))       // (as above)
+      else b.ret(coerce(Val(res, rt), _word_type(rk)).v) end
     end
     g.m.funcs.push(f)
+
+  fun ref _word_type(k: String): Type =>
+    """A builtin machine word's type, by name (DynSig)."""
+    match g.prog.builtin_entity(k)
+    | let e: Entity => TNominal(e, Array[Type], Cap.cval())
+    else TError
+    end
 
   // ---- Values ----
 
@@ -1005,7 +1031,16 @@ class FnGen
         end
         tsel = tsel + "]"
       end
-      let sel: String = meth.name + tsel + "/" + avs.size().string()
+      // Machine words go and come back as themselves (the slot is the
+      // name's with these types: its entry converts for the method
+      // there); anything else boxed.
+      let rk = if meth.kind == Tk.k_be() then "_" else DynSig.word(tg.result) end
+      let pks = Array[String]
+      for (k, a) in avs.pairs() do
+        pks.push(try DynSig.word(tg.param_types(k)?) else "_" end)
+      end
+      let sig = DynSig(rk, pks)
+      let sel: String = meth.name + tsel + "/" + avs.size().string() + sig
       g.dyn_selectors.set(sel)
       if (tg.meth_args.size() > 0) and concrete then g.dyn_targs(sel) = tg.meth_args end
       let idx = g.selector(sel)
@@ -1014,11 +1049,15 @@ class FnGen
       let fp = b.load("ptr", d, 120 + (idx * 8))
       let args = Array[Operand]
       args.push(rv.v)
-      for a in avs.values() do args.push(coerce(a, TError).v) end
-      let res = b.call_ind("ptr", fp, args,
+      for (k, a) in avs.pairs() do
+        let pk = try pks(k)? else "_" end
+        args.push(if pk == "_" then coerce(a, TError).v
+          else coerce(a, try tg.param_types(k)? else a.t end).v end)
+      end
+      let res = b.call_ind(if rk == "_" then "ptr" else repr(tg.result) end, fp, args,
         if meth.partial() then err_target() else None end)
       if meth.kind == Tk.k_be() then return none_val() end
-      coerce(Val(res, TError), tg.result)
+      if rk == "_" then coerce(Val(res, TError), tg.result) else Val(res, tg.result) end
     end
 
   fun ref _ctor(n: Node, tg: Target): (Val | None) =>
@@ -2234,3 +2273,37 @@ class FnGen
     match info.capture
     | let l: Local => store_local(l, subject)
     end
+
+primitive DynSig
+  """
+  A dynamic call's slot is its method's name and arity, and which of its
+  result and parameters are machine words of which type there (`_` for
+  boxed): `size/0|USize:` and `apply/1|U8:USize`.  A number then goes
+  through a vtable as itself, not boxed (an allocation each way).
+  """
+  fun word(t: Type): String =>
+    match Types.lit(t)
+    | let n: TNominal if n.ent.is_machine_word() and n.ent.pkg.is_builtin => n.ent.name
+    else "_"
+    end
+
+  fun apply(rk: String, pks: Array[String] box): String =>
+    var all = rk == "_"
+    for k in pks.values() do if k != "_" then all = false end end
+    if all then return "" end
+    "|" + rk + ":" + ",".join(pks.values())
+
+  fun parse(name: String): (String, Array[String]) =>
+    """The signature in a selector's or an entry's name, if any."""
+    let pks = Array[String]
+    try
+      let bar = name.rfind("|")?
+      let colon = name.find(":", bar)?
+      let rk: String val = name.substring(bar + 1, colon)
+      let rest: String val = name.substring(colon + 1)
+      if rest.size() > 0 then
+        for k in rest.split(",").values() do pks.push(k) end
+      end
+      return (rk, pks)
+    end
+    ("_", pks)
