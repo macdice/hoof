@@ -95,38 +95,48 @@ actor Server is AsioEventNotify
     | let r: U8 => _env.out.print("server: send gave " + r.string())
     end
 
-actor Client
-  let _env: Env
-  new create(env: Env, total: USize) =>
-    _env = env
-    TCPConnection(TCPConnectAuth(env.root), recover _Echo(env, total) end,
-      "127.0.0.1", "47813")
-
-class _Echo is TCPConnectionNotify
+actor Client is (TCPConnectionActor & ClientLifecycleEventReceiver)
+  var _tcp: TCPConnection = TCPConnection.none()
   let _env: Env
   let _total: USize
   var _got: USize = 0
   var _sum_sent: U64 = 0
   var _sum_got: U64 = 0
   var _pos: USize = 0
+
   new create(env: Env, total: USize) =>
     _env = env
     _total = total
-  fun ref connected(conn: TCPConnection ref) =>
+    _tcp = TCPConnection.client(TCPConnectAuth(env.root), "127.0.0.1", "47813",
+      "", this, this)
+
+  fun ref _connection(): TCPConnection => _tcp
+
+  fun ref _on_connected() => _pump()
+  fun ref _on_unthrottled() => _pump()
+
+  fun ref _pump() =>
     let chunk: USize = 65536
     while _pos < _total do
-      let a = recover Array[U8].>undefined(chunk) end
-      var i: USize = 0
-      while i < chunk do
-        let v = ((_pos + i) * 7).u8()
-        try a(i)? = v end
-        _sum_sent = _sum_sent + v.u64()
-        i = i + 1
+      let start = _pos
+      let a = recover val
+          let b = Array[U8].>undefined(chunk)
+          var i: USize = 0
+          while i < chunk do
+            try b(i)? = ((start + i) * 7).u8() end
+            i = i + 1
+          end
+          b
+        end
+      match _tcp.send(a)
+      | SendAccepted =>
+        for v in a.values() do _sum_sent = _sum_sent + v.u64() end
+        _pos = _pos + chunk
+      else return
       end
-      _pos = _pos + chunk
-      conn.write(consume a)
     end
-  fun ref received(conn: TCPConnection ref, data: Array[U8] iso, times: USize): Bool =>
+
+  fun ref _on_received(data: Array[U8] iso): ReadAction =>
     for v in (consume data).values() do
       _sum_got = _sum_got + v.u64()
       _got = _got + 1
@@ -134,10 +144,11 @@ class _Echo is TCPConnectionNotify
     if _got >= _total then
       _env.out.print("client: echoed " + _got.string() + " bytes, sums "
         + (if _sum_got == _sum_sent then "match" else "DIFFER" end))
-      conn.dispose()
+      _tcp.close()
     end
-    true
-  fun ref connect_failed(conn: TCPConnection ref) =>
+    KeepReading
+
+  fun ref _on_connection_failure(reason: ConnectionFailureReason) =>
     _env.out.print("client: connect failed")
 
 actor Main

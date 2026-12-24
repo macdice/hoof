@@ -3,12 +3,11 @@
 # and converter with hoof itself, unchecked (proto-pony); run every goal
 # of spec/pony-0.78.2/pony-0.78.2.goals through the rule interpreter (src/rules);
 # check that src/sema/cap_rules.pony is what the converter makes; and
-# check the generated Pony against the goals too, listing where it
-# differs from ponyc 0.61's tables (tools/check-cap-rules, built with
-# ponyc).
+# check the generated Pony against the goals too (tools/check-cap-rules,
+# built with ponyc).
 cd "$(dirname "$0")"
-export PONYPATH=${PONYPATH:-/tmp/ponyc-061/packages}
-PONYC=${PONYC:-/tmp/ponyc-061/build/release/ponyc}
+export PONYPATH=${PONYPATH:-/tmp/ponyc-0782/packages}
+PONYC=${PONYC:-/tmp/ponyc-0782/build/release/ponyc}
 w=/tmp/hoof-rules; mkdir -p $w
 ./build/hoof --unchecked --emit exe -o $w/rules2pony tools/rules2pony || exit 1
 ./build/hoof --unchecked --emit exe -o $w/rules-goals tools/rules-goals || exit 1

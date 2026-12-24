@@ -2,15 +2,15 @@
 # Compile each program in tests/run with ponyc and with hoof, run both,
 # and compare: hoof's output must be ponyc's.  A test with an `input`
 # file gets it on stdin, through a pipe and as a regular file, in each
-# of the runtime's I/O modes (HOOF_ASIO).  A test that ponyc 0.61 can't
-# compile keeps the expected output (from ponyc 0.78) in `expected`.
+# of the runtime's I/O modes (HOOF_ASIO).  A test ponyc can't run here
+# (hoof's own completion I/O) keeps its expected output in `expected`.
 # With TARGET=aarch64, hoof cross-compiles and qemu-aarch64 runs it.
 # Usage: ./run-tests [NAME...]
 cd "$(dirname "$0")"
 top=$(pwd)
-PONYC=${PONYC:-/tmp/ponyc-061/build/release/ponyc}
+PONYC=${PONYC:-/tmp/ponyc-0782/build/release/ponyc}
 # Tests may use ponyc's standard packages (signals, time, collections).
-export PONYPATH=${PONYPATH:-/tmp/ponyc-061/packages}
+export PONYPATH=${PONYPATH:-/tmp/ponyc-0782/packages}
 pass=0; fail=0
 names=${*:-$(ls tests/run)}
 mkdir -p /tmp/hoof-tests
@@ -30,14 +30,15 @@ for name in $names; do
   if [ -n "$run" ] && [ -f $d/native-only ]; then echo "skip $name (native only)"; continue; fi
   w=/tmp/hoof-tests/$name
   mkdir -p $w
+  # Flags for both compilers (ponyc 0.78.2's net needs an OpenSSL version).
+  tflags=""; [ -f $d/flags ] && tflags=$(cat $d/flags)
   if [ -f $d/expected ]; then
-    # Written by a newer ponyc than $PONYC (ponyc 0.78's own output).
     cp $d/expected $w/expected
-  elif [ ! -f $w/expected ] || [ $d/main.pony -nt $w/expected ]; then
-    (cd $w && $PONYC -b ref "$OLDPWD/$d" >ponyc.log 2>&1 && feed timeout 20 ./ref > expected 2>&1) ||
+  elif [ ! -f $w/expected ] || [ $d/main.pony -nt $w/expected ] || { [ -f $d/flags ] && [ $d/flags -nt $w/expected ]; }; then
+    (cd $w && $PONYC $tflags -b ref "$OLDPWD/$d" >ponyc.log 2>&1 && feed timeout 20 ./ref > expected 2>&1) ||
       { echo "FAIL $name (ponyc)"; fail=$((fail+1)); continue; }
   fi
-  if ! ./build/hoof $flags -o $w/exe $d > $w/exe.log 2>&1; then
+  if ! ./build/hoof $flags $tflags -o $w/exe $d > $w/exe.log 2>&1; then
     echo "FAIL $name (hoof)"; sed 's/^/    /' $w/exe.log | head -10
     fail=$((fail+1)); continue
   fi

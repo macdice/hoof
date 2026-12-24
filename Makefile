@@ -4,9 +4,6 @@ PONYC ?= ponyc
 build/hoof: $(shell find src -name '*.pony')
 	./build.sh
 
-lib/builtin/numbers.pony: tools/gen-numbers.py
-	python3 tools/gen-numbers.py $@
-
 # The capability rules, from the shared rule file (with the converter
 # built by hoof itself, unchecked).
 rules: build/hoof spec/pony-0.78.2/pony-0.78.2.rules rules/hoof.host

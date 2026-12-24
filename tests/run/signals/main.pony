@@ -1,6 +1,7 @@
 // Signals through ponyc's own signals package: a handler that counts
 // SIGUSR1s and stops after three.  Each signal makes another actor
 // raise the next one.
+use "constrained_types"
 use "signals"
 
 class Counting is SignalNotify
@@ -18,16 +19,18 @@ class Counting is SignalNotify
     _raiser.next()
     _seen < 3
 
-  fun ref dispose() =>
+  fun ref disposed() =>
     _out.print("handler disposed")
 
 actor Raiser
   let _out: OutStream
+  let _auth: SignalAuth
   var _handler: (SignalHandler | None) = None
   var _left: U32 = 3
 
-  new create(out: OutStream) =>
+  new create(out: OutStream, auth: SignalAuth) =>
     _out = out
+    _auth = auth
 
   be start(h: SignalHandler) =>
     _handler = h
@@ -38,10 +41,15 @@ actor Raiser
     | let h: SignalHandler if _left > 0 =>
       _left = _left - 1
       _out.print("raising")
-      h.raise()
+      h.raise(_auth)
     end
 
 actor Main
   new create(env: Env) =>
-    let r = Raiser(env.out)
-    r.start(SignalHandler(Counting(env.out, r), Sig.usr1(), true))
+    let auth = SignalAuth(env.root)
+    let r = Raiser(env.out, auth)
+    match MakeHandleableSignal(Sig.usr1())
+    | let sig: HandleableSignal =>
+      r.start(SignalHandler(auth, Counting(env.out, r), sig, true))
+    | let _: ValidationFailure => env.out.print("can't handle SIGUSR1")
+    end

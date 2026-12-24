@@ -18,13 +18,13 @@
 # /tmp/hoof-fp.MODE (one line per test: NAME RESULT) and are summed.
 mode=${1:-exe}
 tag=${FP_TAG:-$mode}
-tests=${2:-/tmp/ponyc-main/test/full-program-tests}
+tests=${2:-/tmp/ponyc-0782/test/full-program-tests}
 here=$(cd "$(dirname "$0")/.." && pwd)
 w=/tmp/hoof-fp-work.$tag
 out=/tmp/hoof-fp.$tag
 rm -rf $w; mkdir -p $w; : > $out
-pkgs=${PONYC_PKGS:-/tmp/ponyc-main/packages}
-ponyc=${PONYC:-/tmp/ponyc-main/build/release/ponyc}
+pkgs=${PONYC_PKGS:-/tmp/ponyc-0782/packages}
+ponyc=${PONYC:-/tmp/ponyc-0782/build/release/ponyc}
 export PONYPATH=$pkgs
 flags=""; run=""; limit=30
 if [ $mode = a64 ]; then
@@ -35,7 +35,7 @@ fi
 # The c-src libraries, as ponyc's test build makes them.
 lib=$w/test_lib
 mkdir -p $lib
-src=${PONYC_SRC:-/tmp/ponyc-main}
+src=${PONYC_SRC:-/tmp/ponyc-0782}
 for c in $tests/*/c-src/*.c $tests/*/c-src/*.cc; do
   [ -f "$c" ] || continue
   t=$(basename $(dirname $(dirname $c)))

@@ -48,6 +48,8 @@ Its state, in the runtime's block (see hoof_rt.pony):
   1536  events from epoll_wait or kevent (2048 bytes)
   3584  a kevent to submit (64 bytes)      3648  an epoll_event
   3664  a pollfd                           3680  an itimerspec
+  3952  a worker in epoll_wait or kevent without the lock?
+  3960  events to tell they're disposable when its batch is done
   3712  a sigset                           3744  a struct sigaction
 An event (128 bytes):
      0  owner actor         8  message id (u32)   12  flags (u32)
@@ -55,6 +57,7 @@ An event (128 bytes):
     32  nsec, or the signal number     40  FreeBSD: aio safe? (1 yes, 2 no)
     44  readable? (u8)                 45  writeable? (u8)
     48  file offset (FreeBSD aio)                 56  its aiocb
+    80  the next event told it's disposable after a wait's batch
 """
 
 use @sigaction[I32](sig: I32, act: USize, old: USize)
@@ -505,7 +508,36 @@ primitive _Asio
     // blocks and buffers.
     _Hoof.store32(ev + 12, 0)
     if (_Cio.of(ev) != 0) and not _Cio.close(ev) then return end
-    _notify(ev, 0, 0)
+    disposable(ev)
+
+  fun disposable(ev: USize) =>
+    """
+    Tell the owner it may destroy the event: now, unless a worker is in
+    epoll_wait or kevent without the lock, whose batch could still hold
+    the event (libponyrt's asio thread tells it after its batch); then
+    once that batch is done (lock held).
+    """
+    let st = _Hoof.state()
+    if _Hoof.load32(st + 3952) != 0 then
+      _Hoof.store64(ev + 80, _Hoof.load64(st + 3960))
+      _Hoof.store64(st + 3960, ev)
+    else
+      _notify(ev, 0, 0)
+    end
+
+  fun _waiting(on: Bool) =>
+    """A wait without the lock begins, or its batch is done (lock held)."""
+    let st = _Hoof.state()
+    _Hoof.store32(st + 3952, if on then 1 else 0 end)
+    if not on then
+      var ev = _Hoof.load64(st + 3960)
+      _Hoof.store64(st + 3960, 0)
+      while ev != 0 do
+        let next = _Hoof.load64(ev + 80)
+        _notify(ev, 0, 0)
+        ev = next
+      end
+    end
 
   fun _magic(): USize => 0x484F4F465F455654   // HOOF_EVT
 
@@ -687,15 +719,18 @@ primitive _Asio
   fun _wait_epoll(timeout: I64) =>
     let st = _Hoof.state()
     let buf = st + 1536
-    if timeout != 0 then _Sched.io_unlock() end
+    if timeout != 0 then _waiting(true); _Sched.io_unlock() end
     let n = _Os.epoll_wait(_Hoof.load64(st + 136), buf, 64, timeout.i32())
     if timeout != 0 then _Sched.io_lock() end
-    if _failed(n) then return end
+    if not _failed(n) then _epoll_batch(st, buf, n) end
+    if timeout != 0 then _waiting(false) end
+
+  fun _epoll_batch(st: USize, buf: USize, n: USize) =>
     var i: USize = 0
     while i < n do
       let e = buf + (i * _Os.epoll_event_size())
       let ev = _Hoof.load64(e + _Os.epoll_data())
-      if (_Hoof.load32(ev + 12) and 0x400) != 0 then      // the io_uring
+      if ev == _Cio.ring_event() then                     // the io_uring
         _reap()
         i = i + 1
         continue
@@ -812,10 +847,13 @@ primitive _Asio
       _Hoof.store64(ts, 0)
       _Hoof.store64(ts + 8, if block then 100_000_000 else 0 end)
     end
-    if block then _Sched.io_unlock() end
+    if block then _waiting(true); _Sched.io_unlock() end
     let n = _Os.kevent(_Hoof.load64(st + 136), 0, 0, buf, 32, ts)
     if block then _Sched.io_lock() end
-    if _failed(n) then return end
+    if _failed(n) then
+      if block then _waiting(false) end
+      return
+    end
     var i: USize = 0
     while i < n do
       let k = buf + (i * 64)
@@ -858,6 +896,7 @@ primitive _Asio
       end
       i = i + 1
     end
+    if block then _waiting(false) end
 
   // ---- Standard input ----
 

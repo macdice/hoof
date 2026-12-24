@@ -625,6 +625,19 @@ primitive _Rt
     flags: U32, events: USize, max: I32): U32
   =>
     _Net.connect_tcp(_Net.owner(), host, service, from, flags, 6, events, max)
+  // ponyc 0.78.2's: the owner, and the events made, in an array it gives.
+  fun pony_os_connect_tcp_7(owner: USize, host: USize, service: USize, from: USize,
+    flags: U32, events: USize, max: I32): U32
+  =>
+    _Net.connect_tcp(owner, host, service, from, flags, 0, events, max)
+  fun pony_os_connect_tcp4_7(owner: USize, host: USize, service: USize, from: USize,
+    flags: U32, events: USize, max: I32): U32
+  =>
+    _Net.connect_tcp(owner, host, service, from, flags, 4, events, max)
+  fun pony_os_connect_tcp6_7(owner: USize, host: USize, service: USize, from: USize,
+    flags: U32, events: USize, max: I32): U32
+  =>
+    _Net.connect_tcp(owner, host, service, from, flags, 6, events, max)
   fun pony_os_recv_4(ev: USize, buf: USize, len: USize, count: USize): U8 =>
     _Net.result(try _Net.recv(ev, buf, len)? else USize.max_value() end, count)
   fun pony_os_writev_4(ev: USize, iov: USize, n: I32, count: USize): U8 =>

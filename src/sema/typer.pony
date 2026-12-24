@@ -1268,6 +1268,7 @@ class Typer
     block), `let $w = e; try (let x = $w; body) else error
     then $w.dispose() end`: dispose runs however the body ends (a return
     inside it excepted, for now), in the reverse order of the bindings.
+    The bindings' initialisers run last first, as ponyc 0.78.2's do.
     """
     try
       let src = n.source
@@ -1291,7 +1292,9 @@ class Typer
         d.add(Node(Tk.none(), src, w.line, w.col))
         a.add(d)
         a.add(w(1)?)
-        seq.add(a)
+        // Last first, as ponyc 0.78.2's sugar_with (ast_add puts each in
+        // front): `with b = .., c = ..` makes c, then b.
+        seq.children.unshift(a)
         if id.id == Tk.id() then
           let b = Node(Tk.assign(), src, w.line, w.col)
           let bd = Node(Tk.k_let(), src, w.line, w.col)

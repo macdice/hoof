@@ -7,7 +7,7 @@
 # then regenerate src/sema/cap_rules.pony.  SHANKS is a checkout
 # (default: a fresh clone).  Run ./run-rules and tools/conformance after.
 set -e
-export PONYPATH=${PONYPATH:-/tmp/ponyc-061/packages}
+export PONYPATH=${PONYPATH:-/tmp/ponyc-0782/packages}
 cd "$(dirname "$0")/.."
 src=$1
 if [ -z "$src" ]; then

@@ -4,8 +4,8 @@
 # give lines but not columns.  Then hoof --check
 # must find no errors in the valid programs of tests/run.
 cd "$(dirname "$0")"
-export PONYPATH=${PONYPATH:-/tmp/ponyc-061/packages}
-PONYC=${PONYC:-/tmp/ponyc-061/build/release/ponyc}
+export PONYPATH=${PONYPATH:-/tmp/ponyc-0782/packages}
+PONYC=${PONYC:-/tmp/ponyc-0782/build/release/ponyc}
 pass=0; fail=0
 for d in tests/check/*/; do
   name=$(basename $d)

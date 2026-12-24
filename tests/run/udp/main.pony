@@ -2,54 +2,67 @@
 // ephemeral localhost ports; each reply makes the client send the next.
 use "net"
 
-class EchoServer is UDPNotify
+actor EchoServer is (UDPSocketActor & UDPLifecycleEventReceiver)
+  var _udp: UDPSocket = UDPSocket.none()
   let _out: OutStream
   let _auth: UDPAuth
-  new iso create(out: OutStream, auth: UDPAuth) =>
+
+  new create(auth: UDPAuth, out: OutStream) =>
     _out = out
     _auth = auth
+    _udp = UDPSocket(auth, "127.0.0.1", "0", this, this)
 
-  fun ref listening(sock: UDPSocket ref) =>
+  fun ref _socket(): UDPSocket => _udp
+
+  fun ref _on_bound() =>
     _out.print("server listening")
-    UDPSocket(_auth, Client(_out, sock.local_address(), sock), "127.0.0.1", "0")
+    Client(_auth, _out, _udp.local_address(), this)
 
-  fun ref not_listening(sock: UDPSocket ref) => _out.print("server not listening")
+  fun ref _on_bind_failure() => _out.print("server not listening")
 
-  fun ref received(sock: UDPSocket ref, data: Array[U8] iso, from: NetAddress) =>
+  fun ref _on_received(data: Array[U8] iso, from: NetAddress val): ReadAction =>
     let reply = recover String end
     reply.append("echo: ")
     reply.append(consume data)
-    sock.write(consume reply, from)
+    _udp.send_to(consume reply, from)
+    KeepReading
 
-class Client is UDPNotify
+actor Client is (UDPSocketActor & UDPLifecycleEventReceiver)
+  var _udp: UDPSocket = UDPSocket.none()
   let _out: OutStream
   let _server: NetAddress
-  let _server_sock: UDPSocket
+  let _server_actor: EchoServer
   var _n: USize = 0
-  new iso create(out: OutStream, server: NetAddress, server_sock: UDPSocket) =>
+
+  new create(auth: UDPAuth, out: OutStream, server: NetAddress,
+    server_actor: EchoServer)
+  =>
     _out = out
     _server = server
-    _server_sock = server_sock
+    _server_actor = server_actor
+    _udp = UDPSocket(auth, "127.0.0.1", "0", this, this)
 
-  fun ref listening(sock: UDPSocket ref) =>
+  fun ref _socket(): UDPSocket => _udp
+
+  fun ref _on_bound() =>
     _out.print("client listening")
-    sock.write("datagram 1", _server)
+    _udp.send_to("datagram 1", _server)
 
-  fun ref not_listening(sock: UDPSocket ref) => _out.print("client not listening")
+  fun ref _on_bind_failure() => _out.print("client not listening")
 
-  fun ref received(sock: UDPSocket ref, data: Array[U8] iso, from: NetAddress) =>
+  fun ref _on_received(data: Array[U8] iso, from: NetAddress val): ReadAction =>
     _out.print(String.from_array(consume data))
     _n = _n + 1
     if _n < 3 then
-      sock.write("datagram " + (_n + 1).string(), _server)
+      _udp.send_to("datagram " + (_n + 1).string(), _server)
     else
-      sock.dispose()
-      _server_sock.dispose()
+      _udp.close()
+      _server_actor.dispose()
     end
+    KeepReading
 
-  fun ref closed(sock: UDPSocket ref) => _out.print("client closed")
+  fun ref _on_closed() => _out.print("client closed")
 
 actor Main
   new create(env: Env) =>
-    UDPSocket(UDPAuth(env.root), EchoServer(env.out, UDPAuth(env.root)),
-      "127.0.0.1", "0")
+    EchoServer(UDPAuth(env.root), env.out)

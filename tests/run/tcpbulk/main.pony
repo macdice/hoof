@@ -1,6 +1,7 @@
 // Bulk TCP through ponyc's net: the client sends 800 KB, the server
 // checks it, sends back 1 MB and a summary, and closes at once, so what
-// it wrote must still arrive.  Writes outrun the socket on both sides.
+// it wrote must still arrive.  Writes outrun the socket on both sides:
+// a send the socket won't take now waits for _on_unthrottled.
 use "net"
 
 primitive Pattern
@@ -17,75 +18,101 @@ primitive Pattern
       a
     end
 
-class Server is TCPConnectionNotify
-  let _out: OutStream
+actor Server is (TCPConnectionActor & ServerLifecycleEventReceiver)
+  var _tcp: TCPConnection = TCPConnection.none()
   var _got: USize = 0
   var _bad: USize = 0
+  var _sent: USize = 0
+  var _sending: Bool = false
 
-  new iso create(out: OutStream) => _out = out
+  new create(auth: TCPServerAuth, fd: U32) =>
+    _tcp = TCPConnection.server(auth, fd, this, this)
 
-  fun ref received(conn: TCPConnection ref, data: Array[U8] iso,
-    times: USize): Bool
-  =>
+  fun ref _connection(): TCPConnection => _tcp
+
+  fun ref _on_received(data: Array[U8] iso): ReadAction =>
     for b in (consume data).values() do
       if b != Pattern.byte(_got) then _bad = _bad + 1 end
       _got = _got + 1
     end
-    if _got == 819200 then
-      var sent_bytes: USize = 0
-      while sent_bytes < 1048576 do
-        conn.write_final(Pattern.chunk(sent_bytes, 8192))
-        sent_bytes = sent_bytes + 8192
+    if (_got == 819200) and not _sending then
+      _sending = true
+      _pump()
+    end
+    KeepReading
+
+  fun ref _on_unthrottled() => if _sending then _pump() end
+
+  fun ref _pump() =>
+    while _sent < 1048576 do
+      match _tcp.send(Pattern.chunk(_sent, 8192))
+      | SendAccepted => _sent = _sent + 8192
+      else return
       end
-      // write_final writes now (write is a behaviour, so it would come
-      // after the close, and be dropped).
-      conn.write_final("|server got " + _got.string() + " bytes, "
+    end
+    if _sent == 1048576 then
+      match _tcp.send("|server got " + _got.string() + " bytes, "
         + _bad.string() + " wrong\n")
-      conn.close()
+      | SendAccepted =>
+        _sent = _sent + 1
+        _tcp.close()
+      end
     end
-    true
 
-  fun ref connect_failed(conn: TCPConnection ref) => None
+  fun ref _on_start_failure(reason: StartFailureReason) => None
 
-class Listen is TCPListenNotify
+actor Listen is TCPListenerActor
+  var _tcp_listener: TCPListener = TCPListener.none()
   let _out: OutStream
-  let _auth: TCPConnectAuth
-  new iso create(out: OutStream, auth: TCPConnectAuth) =>
+  let _server_auth: TCPServerAuth
+  let _connect_auth: TCPConnectAuth
+
+  new create(auth: TCPListenAuth, connect_auth: TCPConnectAuth, out: OutStream) =>
     _out = out
-    _auth = auth
+    _server_auth = TCPServerAuth(auth)
+    _connect_auth = connect_auth
+    _tcp_listener = TCPListener(auth, "127.0.0.1", "0", this)
 
-  fun ref listening(listen: TCPListener ref) =>
+  fun ref _listener(): TCPListener => _tcp_listener
+
+  fun ref _on_accept(fd: U32): Server => Server(_server_auth, fd)
+
+  fun ref _on_listening() =>
     try
-      (_, let port) = listen.local_address().name()?
-      TCPConnection(_auth, Client(_out, listen), "127.0.0.1", port)
+      (_, let port) = _tcp_listener.local_address().name()?
+      Client(_connect_auth, port, _out, this)
     end
 
-  fun ref not_listening(listen: TCPListener ref) => _out.print("not listening")
+  fun ref _on_listen_failure() => _out.print("not listening")
 
-  fun ref connected(listen: TCPListener ref): TCPConnectionNotify iso^ =>
-    Server(_out)
-
-class Client is TCPConnectionNotify
+actor Client is (TCPConnectionActor & ClientLifecycleEventReceiver)
+  var _tcp: TCPConnection = TCPConnection.none()
   let _out: OutStream
-  let _listener: TCPListener
+  let _listener: Listen
   var _got: USize = 0
   var _bad: USize = 0
+  var _sent: USize = 0
   let _tail: String ref = String
 
-  new iso create(out: OutStream, listener: TCPListener) =>
+  new create(auth: TCPConnectAuth, port: String, out: OutStream, listener: Listen) =>
     _out = out
     _listener = listener
+    _tcp = TCPConnection.client(auth, "127.0.0.1", port, "", this, this)
 
-  fun ref connected(conn: TCPConnection ref) =>
-    var sent_bytes: USize = 0
-    while sent_bytes < 819200 do
-      conn.write(Pattern.chunk(sent_bytes, 4096))
-      sent_bytes = sent_bytes + 4096
+  fun ref _connection(): TCPConnection => _tcp
+
+  fun ref _on_connected() => _pump()
+  fun ref _on_unthrottled() => _pump()
+
+  fun ref _pump() =>
+    while _sent < 819200 do
+      match _tcp.send(Pattern.chunk(_sent, 4096))
+      | SendAccepted => _sent = _sent + 4096
+      else return
+      end
     end
 
-  fun ref received(conn: TCPConnection ref, data: Array[U8] iso,
-    times: USize): Bool
-  =>
+  fun ref _on_received(data: Array[U8] iso): ReadAction =>
     for b in (consume data).values() do
       if _got < 1048576 then
         if b != Pattern.byte(_got) then _bad = _bad + 1 end
@@ -94,18 +121,17 @@ class Client is TCPConnectionNotify
       end
       _got = _got + 1
     end
-    true
+    KeepReading
 
-  fun ref closed(conn: TCPConnection ref) =>
+  fun ref _on_closed() =>
     _out.print("client got " + (_got.min(1048576)).string() + " bytes, "
       + _bad.string() + " wrong")
     _out.write(_tail.clone())
     _listener.dispose()
 
-  fun ref connect_failed(conn: TCPConnection ref) =>
+  fun ref _on_connection_failure(reason: ConnectionFailureReason) =>
     _out.print("client: connect failed")
 
 actor Main
   new create(env: Env) =>
-    TCPListener(TCPListenAuth(env.root), Listen(env.out,
-      TCPConnectAuth(env.root)), "127.0.0.1", "0")
+    Listen(TCPListenAuth(env.root), TCPConnectAuth(env.root), env.out)

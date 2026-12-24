@@ -129,7 +129,7 @@ class POr is RPat
   new create(alts': Array[RPat]) => alts = alts'
   fun ref m(b: RuleBook, env: Slots, v: SExp): Bool ? =>
     for a in alts.values() do
-      let trial = env.clone()
+      let trial: Slots = env.clone()
       if a.m(b, trial, v)? then
         Premises.merge(env, trial)
         return true
@@ -185,7 +185,7 @@ class PrEach is RPrem
     ps = ps'
   fun ref run(b: RuleBook, env: Slots): Bool ? =>
     for item in V.elements(list.ev(b, env)?)?.values() do
-      let trial = env.clone()
+      let trial: Slots = env.clone()
       trial(at)? = item
       let ok = Premises.all(ps, b, trial)?
       if some and ok then

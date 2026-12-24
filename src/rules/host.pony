@@ -1090,9 +1090,9 @@ class RuleHost is Host
       match kind
       | 0 =>
         // Its own checks, then its methods' and its groups' as steps.
-        let saved = g.clone()
+        let saved: Map[String, SExp] = g.clone()
         _entity_begin(r)
-        let at = g.clone()
+        let at: Map[String, SExp] = g.clone()
         g = saved
         var i: USize = 0
         for m in r.methods.values() do
@@ -1129,7 +1129,7 @@ class RuleHost is Host
               if _sym_name(_mrec(mh)?.name) == "create" then f = mh; break end
             end
             if not is_nil(f) then
-              let saved = g.clone()
+              let saved: Map[String, SExp] = g.clone()
               g("entity") = r.handle
               g("method") = f
               g("file") = SStr(r.file)
@@ -1151,7 +1151,7 @@ class RuleHost is Host
           for mh in r.methods.values() do
             let m = _mrec(mh)?
             let n = _sym_name(m.name)
-            let saved = g.clone()
+            let saved: Map[String, SExp] = g.clone()
             g("entity") = r.handle
             g("method") = mh
             g("file") = SStr(r.file)
@@ -1298,7 +1298,7 @@ class RuleHost is Host
           let ftype = _resolve(fl(2)?, false)
           let init = fl(3)?
           if not is_nil(init) then
-            let inner = g.clone()
+            let inner: Map[String, SExp] = g.clone()
             g("this") = SList(recover val [as SExp: SSym("nom"); r.part(2); nilv(); SSym("ref"); nilv()] end, None, 0)
             let mh = _fresh("#m")
             let m = MRec
@@ -1523,7 +1523,7 @@ class RuleHost is Host
       @write(I32(2), msg.cpointer(), msg.size())
     end
     """shanks-check-method: the method's scope, then ⊢ᴹ."""
-    let saved = g.clone()
+    let saved: Map[String, SExp] = g.clone()
     failed.push(false)
     g("entity") = r.handle
     g("method") = mh

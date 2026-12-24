@@ -16,8 +16,7 @@ actor Main
       _out.print(h + ": ip4 " + DNS.is_ip4(h).string() + ", ip6 "
         + DNS.is_ip6(h).string())
     end
-    TCPListener(TCPListenAuth(env.root), Listen(env.out,
-      TCPConnectAuth(env.root)), "localhost", "0")
+    Listen(TCPListenAuth(env.root), TCPConnectAuth(env.root), env.out)
 
   fun show(what: String, addrs: Array[NetAddress] val) =>
     // Distinct names (libcs differ in how many socket types they list).
@@ -34,42 +33,55 @@ actor Main
     _out.print(what + ": " + (if seen.size() == 0 then "none" else
       ", ".join(seen.values()) end))
 
-class Listen is TCPListenNotify
+actor Listen is TCPListenerActor
+  var _tcp_listener: TCPListener = TCPListener.none()
   let _out: OutStream
-  let _auth: TCPConnectAuth
-  new iso create(out: OutStream, auth: TCPConnectAuth) =>
-    _out = out
-    _auth = auth
+  let _server_auth: TCPServerAuth
+  let _connect_auth: TCPConnectAuth
 
-  fun ref listening(listen: TCPListener ref) =>
+  new create(auth: TCPListenAuth, connect_auth: TCPConnectAuth, out: OutStream) =>
+    _out = out
+    _server_auth = TCPServerAuth(auth)
+    _connect_auth = connect_auth
+    _tcp_listener = TCPListener(auth, "localhost", "0", this)
+
+  fun ref _listener(): TCPListener => _tcp_listener
+
+  fun ref _on_accept(fd: U32): Quiet => Quiet(_server_auth, fd)
+
+  fun ref _on_listening() =>
     try
-      (let h, let port) = listen.local_address().name()?
+      (let h, let port) = _tcp_listener.local_address().name()?
       _out.print("listening on " + h)
-      TCPConnection(_auth, Hello(_out, listen), "localhost", port)
+      Hello(_connect_auth, port, _out, this)
     end
 
-  fun ref not_listening(listen: TCPListener ref) => _out.print("not listening")
+  fun ref _on_listen_failure() => _out.print("not listening")
 
-  fun ref connected(listen: TCPListener ref): TCPConnectionNotify iso^ =>
-    Quiet
+actor Quiet is (TCPConnectionActor & ServerLifecycleEventReceiver)
+  var _tcp: TCPConnection = TCPConnection.none()
+  new create(auth: TCPServerAuth, fd: U32) =>
+    _tcp = TCPConnection.server(auth, fd, this, this)
+  fun ref _connection(): TCPConnection => _tcp
+  fun ref _on_start_failure(reason: StartFailureReason) => None
 
-class Quiet is TCPConnectionNotify
-  fun ref received(conn: TCPConnection ref, data: Array[U8] iso,
-    times: USize): Bool => true
-  fun ref connect_failed(conn: TCPConnection ref) => None
-
-class Hello is TCPConnectionNotify
+actor Hello is (TCPConnectionActor & ClientLifecycleEventReceiver)
+  var _tcp: TCPConnection = TCPConnection.none()
   let _out: OutStream
-  let _listener: TCPListener
-  new iso create(out: OutStream, listener: TCPListener) =>
+  let _listener: Listen
+
+  new create(auth: TCPConnectAuth, port: String, out: OutStream, listener: Listen) =>
     _out = out
     _listener = listener
+    _tcp = TCPConnection.client(auth, "localhost", port, "", this, this)
 
-  fun ref connected(conn: TCPConnection ref) =>
+  fun ref _connection(): TCPConnection => _tcp
+
+  fun ref _on_connected() =>
     _out.print("connected to localhost by name")
-    conn.close()
+    _tcp.close()
     _listener.dispose()
 
-  fun ref connect_failed(conn: TCPConnection ref) =>
+  fun ref _on_connection_failure(reason: ConnectionFailureReason) =>
     _out.print("connect failed")
     _listener.dispose()

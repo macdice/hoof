@@ -122,7 +122,6 @@ actor Main
       return
     end
     let hoof_builtin = _default_builtin(env, auth)
-    if builtin_dir == "" then builtin_dir = hoof_builtin end
     // After --path: PONYPATH, as ponyc does.
     for v in env.vars.values() do
       if v.at("PONYPATH=") then
@@ -131,9 +130,24 @@ actor Main
         end
       end
     end
-    // With another builtin package (ponyc's), hoof's runtime comes from
-    // hoof's own: its hoof_*.pony files join the package.
-    if (mode != "check") and (Path.clean(builtin_dir) != Path.clean(hoof_builtin)) then
+    // The builtin package is ponyc's (0.78.2's), found as ponyc finds it,
+    // on the package path, unless --builtin names one.
+    if builtin_dir == "" then
+      for d in loader.search.values() do
+        let b = Path.join(d, "builtin")
+        if FilePath(auth, Path.join(b, "builtin.pony")).exists() then
+          builtin_dir = b
+          break
+        end
+      end
+      if builtin_dir == "" then
+        env.err.print("hoof: no builtin package on the package path (PONYPATH, --path)")
+        env.exitcode(2)
+        return
+      end
+    end
+    // hoof's runtime joins it: lib/builtin's hoof_*.pony files.
+    if mode != "check" then
       try
         let d = Directory(FilePath(auth, hoof_builtin))?
         for e in d.entries()?.values() do
@@ -440,8 +454,9 @@ actor Main
 
   fun _default_builtin(env: Env, auth: FileAuth): String =>
     """
-    Hoof's builtin package lives in lib/builtin beside the binary's
-    directory, or wherever HOOF_BUILTIN says.
+    Hoof's runtime (hoof_*.pony, joining ponyc's builtin package) lives in
+    lib/builtin beside the binary's directory, or wherever HOOF_BUILTIN
+    says.
     """
     for v in env.vars.values() do
       if v.at("HOOF_BUILTIN=") then return v.substring(13) end

@@ -1467,7 +1467,7 @@ class X86Func
         if pick == "" then
           let tries = if not across then not_across
             elseif saveable then
-              let l = across_order.clone()
+              let l: Array[String] = across_order.clone()
               l.append(caller_order)
               l
             else across_order end
