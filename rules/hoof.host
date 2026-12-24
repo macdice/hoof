@@ -1,0 +1,40 @@
+;;; hoof.host --- how tools/rules2pony writes Shanks's rules for hoof
+;;
+;; `cat rules/hoof.host spec/pony-0.78.2/pony-0.78.2.rules | rules2pony > src/sema/cap_rules.pony'
+;;
+;;   (target NAME "doc")        the primitive the judgments become methods of
+;;   (value TYPE)               the Pony type of every position (atoms only, for now)
+;;   (literal SYMBOL "EXPR")    the Pony expression a literal symbol stands for
+;;   (generate JUDGMENT ...)    the judgments to write
+;;   (provided JUDGMENT "F")    a judgment the host writes itself, as the
+;;                              Pony function F (outputs: a tuple, or None)
+
+(target CapRules "Pony's reference capability rules, generated from
+spec/pony-0.78.2/pony-0.78.2.rules (Shanks's, copied as is).  Each judgment is a method: one
+with only inputs answers yes or no; one with outputs gives them, or None
+if no rule applies.  Capabilities are given normalised (Caps.aliasing).")
+
+(generate ≤ₜ ⊑ ⊑ⁿ ▷ ▷ⁿ ⇝ ⊓ ⊓ⁿ)
+
+;; ≐, normalising a capability, has rules for type parameters' series of
+;; capabilities, which hoof doesn't have: hoof's own Caps.cap_norm is it.
+(provided ≐ "Caps.cap_norm")
+
+(value "U8")
+
+(literal iso "Cap.ciso()")
+(literal trn "Cap.ctrn()")
+(literal ref "Cap.cref()")
+(literal val "Cap.cval()")
+(literal box "Cap.cbox()")
+(literal tag "Cap.ctag()")
+(literal :read "Cap.read()")
+(literal :send "Cap.send()")
+(literal :share "Cap.share()")
+(literal :alias "Cap.alias()")
+(literal :any "Cap.any()")
+(literal ^ "Eph.ephemeral()")
+(literal ! "Eph.aliased()")
+(literal nil "Eph.none()")
+(literal write "Move.write()")
+(literal extract "Move.extract()")

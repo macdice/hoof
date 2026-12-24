@@ -1,0 +1,41 @@
+#!/bin/sh
+# The shared rules (Shanks's spec/pony-0.78.2/pony-0.78.2.rules): build the reader
+# and converter with hoof itself, unchecked (proto-pony); run every goal
+# of spec/pony-0.78.2/pony-0.78.2.goals through the rule interpreter (src/rules);
+# check that src/sema/cap_rules.pony is what the converter makes; and
+# check the generated Pony against the goals too, listing where it
+# differs from ponyc 0.61's tables (tools/check-cap-rules, built with
+# ponyc).
+cd "$(dirname "$0")"
+export PONYPATH=${PONYPATH:-/tmp/ponyc-061/packages}
+PONYC=${PONYC:-/tmp/ponyc-061/build/release/ponyc}
+w=/tmp/hoof-rules; mkdir -p $w
+./build/hoof --unchecked --emit exe -o $w/rules2pony tools/rules2pony || exit 1
+./build/hoof --unchecked --emit exe -o $w/rules-goals tools/rules-goals || exit 1
+cat spec/pony-0.78.2/pony-0.78.2.rules spec/pony-0.78.2/pony-0.78.2.goals | $w/rules-goals | tee $w/goals.log
+grep -q " 0 differ, 0 couldn't run" $w/goals.log || exit 1
+cat rules/hoof.host spec/pony-0.78.2/pony-0.78.2.rules | $w/rules2pony > $w/cap_rules.pony || exit 1
+if ! cmp -s $w/cap_rules.pony src/sema/cap_rules.pony; then
+  echo "src/sema/cap_rules.pony is out of date: run make rules"
+  diff src/sema/cap_rules.pony $w/cap_rules.pony | head -20
+  exit 1
+fi
+(cd $w && $PONYC -b check-cap-rules "$OLDPWD/tools/check-cap-rules" > ponyc.log 2>&1) ||
+  { echo "couldn't build tools/check-cap-rules"; tail -20 $w/ponyc.log; exit 1; }
+$w/check-cap-rules < spec/pony-0.78.2/pony-0.78.2.goals > $w/check.log; rc=$?
+grep -Ev "^(▷|⊑|⇝|≈|𝕊) " $w/check.log; echo "(listed in $w/check.log)"
+# With TRACE=FILE (a trace from Shanks's tools/ops-trace.el, xz or not):
+# its judgment calls that depend on their arguments alone, asked of the
+# rule interpreter, and its host operations of capabilities and types,
+# asked of hoof's own (tools/replay-judgments, tools/replay-trace).
+TRACE=${TRACE:-spec/pony-0.78.2/pony-0.78.2.trace.xz}
+if [ -n "$TRACE" ]; then
+  case "$TRACE" in *.xz) xz -dc "$TRACE" > $w/trace;; *) cp "$TRACE" $w/trace;; esac
+  for t in replay-judgments replay-trace; do
+    (cd $w && $PONYC -b $t "$OLDPWD/tools/$t" > ponyc-$t.log 2>&1) ||
+      { echo "couldn't build tools/$t"; tail -20 $w/ponyc-$t.log; exit 1; }
+  done
+  $w/replay-judgments spec/pony-0.78.2/pony-0.78.2.rules < $w/trace | tail -1 || rc=1
+  $w/replay-trace < $w/trace | tail -1 || rc=1
+fi
+exit $rc

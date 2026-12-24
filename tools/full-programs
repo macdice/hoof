@@ -1,0 +1,109 @@
+#!/bin/sh
+# tools/full-programs [MODE] [TESTS]: run ponyc's full-program tests
+# (test/full-program-tests in ponyc's source, TESTS) compiled by hoof,
+# checking each as ponyc's runner does: the exit code
+# (expected-exit-code.txt, else 0) and, when given, stdout exactly
+# (expected-stdout.txt), with stdin.txt and program-args.txt.
+#   MODE exe     hoof's back end and runtime, linked with libc (default),
+#                with ponyc 0.78's builtin and packages (PONYC_PKGS)
+#        exe1    the same with one worker (HOOF_THREADS=1)
+#        a64     cross-compiled for aarch64 (aarch64-linux-gnu-gcc), run
+#                under qemu-aarch64
+#        ponyc   ponyc 0.78 itself (PONYC), the reference
+# FP_TAG names the results instead of MODE.  TESTS may also be hoof's own
+# tests in the same form, tests/full.
+# A test's C files are compiled by hoof with its package; a c-src
+# directory's become lib<TEST>-additional.so, found with --path, as
+# ponyc's CMake build makes them.  Results go to
+# /tmp/hoof-fp.MODE (one line per test: NAME RESULT) and are summed.
+mode=${1:-exe}
+tag=${FP_TAG:-$mode}
+tests=${2:-/tmp/ponyc-main/test/full-program-tests}
+here=$(cd "$(dirname "$0")/.." && pwd)
+w=/tmp/hoof-fp-work.$tag
+out=/tmp/hoof-fp.$tag
+rm -rf $w; mkdir -p $w; : > $out
+pkgs=${PONYC_PKGS:-/tmp/ponyc-main/packages}
+ponyc=${PONYC:-/tmp/ponyc-main/build/release/ponyc}
+export PONYPATH=$pkgs
+flags=""; run=""; limit=30
+if [ $mode = a64 ]; then
+  export CC=${CC:-aarch64-linux-gnu-gcc} CXX=${CXX:-aarch64-linux-gnu-g++}
+  flags="--target aarch64"; run="qemu-aarch64 -L /usr/aarch64-linux-gnu"; limit=120
+  export QEMU_LD_PREFIX=/usr/aarch64-linux-gnu
+fi
+# The c-src libraries, as ponyc's test build makes them.
+lib=$w/test_lib
+mkdir -p $lib
+src=${PONYC_SRC:-/tmp/ponyc-main}
+for c in $tests/*/c-src/*.c $tests/*/c-src/*.cc; do
+  [ -f "$c" ] || continue
+  t=$(basename $(dirname $(dirname $c)))
+  case $c in *.cc) comp=${CXX:-c++} ;; *) comp=${CC:-cc} ;; esac
+  # A helper that reads libponyrt's insides (the collector's maps) is
+  # empty for hoof, whose runtime gives the same functions from its own
+  # (lib/builtin/hoof_hooks.pony).
+  if [ $mode != ponyc ] && grep -q '#include <\(actor\|gc\)/' $c; then
+    echo > $w/empty.c
+    ${CC:-cc} -shared -fPIC -o $lib/lib$t-additional.so $w/empty.c > $w/$t-additional.log 2>&1
+    continue
+  fi
+  $comp -shared -fPIC -I$src/src/common -I$src/src/libponyrt \
+    -o $lib/lib$t-additional.so $c > $w/$t-additional.log 2>&1
+done
+# hoof's own tests (tests/full) also have c-static directories, built
+# into lib<TEST>-static.a: a static library linked with `use "lib:..."`.
+for c in $tests/*/c-static/*.c; do
+  [ -f "$c" ] || continue
+  t=$(basename $(dirname $(dirname $c)))
+  o=$w/$t-static.o
+  ${CC:-cc} -c -o $o $c > $w/$t-static.log 2>&1 &&
+    ar rcs $lib/lib$t-static.a $o >> $w/$t-static.log 2>&1
+done
+for d in $tests/*/; do
+  name=$(basename $d)
+  [ -f $d/main.pony ] || continue
+  if [ -f $d/expected-compile-errors.txt ]; then echo "$name skip-compile-error" >> $out; continue; fi
+  # The compiler itself as a C library: it needs libponyrt's internals
+  # (its hash maps, lists, pools) and LLVM's dependencies, which a hoof
+  # program doesn't have; hoof's tests/full/ffi-static-library does what
+  # the Pony side of it does.
+  if [ $mode != ponyc ] && grep -q 'use "lib:ponyc-standalone"' $d/main.pony; then
+    echo "$name skip-needs-libponyc" >> $out; continue
+  fi
+  exe=$w/$name
+  case $mode in
+    exe|exe1|a64) "$here/build/hoof" $flags --emit exe --builtin $pkgs/builtin --path $lib -o $exe $d > $w/$name.log 2>&1 ;;
+    ponyc) (cd $w && $ponyc --path=$lib -b $name $d) > $w/$name.log 2>&1 ;;
+  esac
+  if [ ! -x $exe ]; then
+    echo "$name compile-fail" >> $out
+    continue
+  fi
+  # One argument per line of program-args.txt, spaces and all.
+  set --
+  if [ -f $d/program-args.txt ]; then
+    while IFS= read -r l; do [ -n "$l" ] && set -- "$@" "$l"; done < $d/program-args.txt
+  fi
+  want=0
+  [ -f $d/expected-exit-code.txt ] && want=$(tr -d ' \n\r' < $d/expected-exit-code.txt)
+  input=/dev/null
+  [ -f $d/stdin.txt ] && input=$d/stdin.txt
+  if [ $mode = exe1 ]; then export HOOF_THREADS=1; fi
+  if [ -f $d/stdin-delay-seconds.txt ]; then
+    # stdin held open with nothing on it for a while, then stdin.txt.
+    delay=$(tr -d ' \n\r' < $d/stdin-delay-seconds.txt)
+    (cd $d && (sleep $delay; cat $input) | timeout $limit $run $exe "$@" > $w/$name.out 2> $w/$name.err)
+  else
+    if [ -z "$run" ]; then ulim="ulimit -v 4000000"; else ulim=true; fi
+    (cd $d && $ulim && timeout $limit $run $exe "$@" < $input > $w/$name.out 2> $w/$name.err)
+  fi
+  rc=$?
+  if [ $rc -eq 124 ]; then echo "$name timeout" >> $out; continue; fi
+  if [ "$rc" != "$want" ]; then echo "$name exit-$rc-wanted-$want" >> $out; continue; fi
+  if [ -f $d/expected-stdout.txt ] && ! cmp -s $w/$name.out $d/expected-stdout.txt; then
+    echo "$name stdout-differs" >> $out; continue
+  fi
+  echo "$name pass" >> $out
+done
+echo "$mode: $(grep -c ' pass$' $out) pass, $(grep -c ' compile-fail$' $out) don't compile, $(grep -c ' exit-' $out) wrong exit code, $(grep -c ' stdout-differs$' $out) wrong stdout, $(grep -c ' timeout$' $out) time out, $(grep -c ' skip' $out) skipped"

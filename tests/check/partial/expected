@@ -1,0 +1,1 @@
+main.pony:3:18: function signature is not marked as partial but the function body can raise an error

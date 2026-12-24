@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""tools/conformance [hoof|rules] [FILTER]: the checker against the shared
+conformance suite (spec/pony-0.78.2/pony-0.78.2.conformance: 1,824
+programs and what ponyc 0.78.2 does with each), scored as Shanks scores
+itself (shanks-check-conformance).
+
+Each program is checked as ponyc's test would: with its builtin package
+(the tests' small one, or ponyc's), its fixture's options, and only the
+errors ponyc would report by the pass its test stops at.  ponyc stops
+after the first pass that reports an error, so of hoof's errors those of
+the earliest pass count, each message's pass from pony-0.78.2.errors.
+Messages compare as ponyc's tests compare them: ponyc's message is in
+hoof's (strstr).
+
+  hoof   build/hoof --check (default)
+  rules  build/rules-check: the rules run by hoof's interpreter
+
+FILTER is a regexp on the case's directory.  VERBOSE=1 lists the
+disagreements.  PONYC_SRC is ponyc 0.78.2's source, for its packages
+(default /tmp/ponyc-0782).
+"""
+import os, re, subprocess, sys, tempfile, shutil
+from collections import Counter
+
+here = os.path.dirname(os.path.abspath(__file__))
+top = os.path.dirname(here)
+spec = os.path.join(top, 'spec', 'pony-0.78.2')
+mode = sys.argv[1] if len(sys.argv) > 1 else 'hoof'
+filt = re.compile(sys.argv[2]) if len(sys.argv) > 2 else None
+verbose = os.environ.get('VERBOSE')
+pkgs = os.path.join(os.environ.get('PONYC_SRC', '/tmp/ponyc-0782'), 'packages')
+small = os.path.join(spec, 'conformance', 'small')
+
+def sexps(path):
+    """The forms of a file in the shared s-expression subset."""
+    text = open(path, encoding='utf-8').read()
+    tok = re.compile(r'\s+|;[^\n]*|"((?:[^"\\]|\\.)*)"|([()])|([^\s()";]+)')
+    stack, out, i = [[]], None, 0
+    while i < len(text):
+        m = tok.match(text, i)
+        i = m.end()
+        if m.group(2) == '(':
+            stack.append([])
+        elif m.group(2) == ')':
+            f = stack.pop()
+            stack[-1].append(f)
+        elif m.group(1) is not None:
+            stack[-1].append(('str', re.sub(r'\\(.)', r'\1', m.group(1))))
+        elif m.group(3) is not None:
+            a = m.group(3)
+            stack[-1].append(int(a) if re.fullmatch(r'-?\d+', a) else a)
+    return stack[0]
+
+def val(x):
+    return x[1] if isinstance(x, tuple) else x
+
+def part(c, k):
+    for f in c[2:]:
+        if isinstance(f, list) and f and f[0] == k:
+            return f[1:]
+    return None
+
+# The passes, in order, and each message's (as a pattern of its format).
+errors_file = sexps(os.path.join(spec, 'pony-0.78.2.errors'))
+order = next(f[1:] for f in errors_file if isinstance(f, list) and f[0] == 'passes')
+formats = []
+for f in errors_file:
+    if isinstance(f, list) and f[0] == 'error':
+        fmt, p = val(f[1]), part(f, 'pass')[0]
+        pat = re.escape(fmt)
+        pat = re.sub(r'%(?:\\\.\\\*|[-+ #0-9.*l]|\\\*|\\\.)*[sdiuzcxXfgp]', '.*', pat)
+        pat = pat.replace('%%', '%').replace('%\\%', '%')
+        formats.append((re.compile(pat), p, len(re.sub(r'%[^a-z]*[a-z]', '', fmt))))
+
+def passes_of(msg):
+    """The passes of the most specific formats (most literal text) that
+    match: "%s" alone matches anything."""
+    found = [(n, p) for r, p, n in formats if r.search(msg)]
+    if not found:
+        return set()
+    most = max(n for n, _ in found)
+    return {p for n, p in found if n == most}
+
+def check(d, c, root):
+    path = [] if root is None else ['--path', root]
+    fx = part(c, 'fixture') or []
+    safe = any(f[0] == 'safe' for f in fx)
+    opts = [(f[0], val(f[1])) for f in fx if f[0] in ('output', 'triple')]
+    real = part(c, 'builtin')[0] == 'real'
+    if mode == 'rules':
+        fake = os.path.join(tempfile.gettempdir(), 'hoof-conformance-small')
+        if not os.path.isdir(fake):
+            os.makedirs(fake)
+            os.symlink(os.path.join(small, 'builtin'), os.path.join(fake, 'builtin'))
+        cmd = [os.path.join(top, 'build', 'rules-check')] + path + (['--safe'] if safe else []) + [
+               a for k, v in opts for a in ('--' + k, v)] + [
+               os.path.join(spec, 'pony-0.78.2.rules'), pkgs if real else fake, d]
+    else:
+        cmd = [os.path.join(top, 'build', 'hoof'), '--check'] + (['--safe'] if safe else []) + [
+               a for k, v in opts for a in ('--shim-output' if k == 'output' else '--triple', v)] + [
+               '--builtin', os.path.join(pkgs, 'builtin') if real else os.path.join(small, 'builtin')] + path + [d]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=20,
+                           env=dict(os.environ, PONYPATH=pkgs),
+                           preexec_fn=lambda: __import__('resource').setrlimit(
+                               __import__('resource').RLIMIT_AS, (3 << 30, 3 << 30)))
+    except subprocess.TimeoutExpired:
+        return None
+    if p.returncode < 0 or p.returncode > 2:
+        return None
+    errs = []
+    for line in (p.stdout + p.stderr).splitlines():
+        m = re.match(r'^(?:[^:]*:(\d+):(?:\d+:)?\s*)?(.*)$', line)
+        if line.strip() and not line.startswith((' ', '\t')):
+            msg = m.group(2)
+            if msg.startswith('syntax error: '):
+                msg = msg[len('syntax error: '):]
+            errs.append((int(m.group(1)) if m.group(1) else 0, msg))
+    return errs if p.returncode != 0 else []
+
+def by_pass(errs, stop):
+    """The errors ponyc's test sees, stopping after pass `stop`: those of
+    the earliest pass that reports any, if that is no later than `stop`.
+    A message hoof gives and ponyc's list doesn't know, or one of loading
+    a package, goes with the others."""
+    at = order.index(stop) if stop in order else len(order)
+    def first(e):
+        # Loading a package happens when a use is resolved (the scope
+        # pass): its messages come with that pass's, whichever it is.
+        # A message ponyc's list doesn't have is kept too, not deciding.
+        ps = [order.index(p) for p in passes_of(e[1]) if p in order and p != 'package']
+        return min(ps) if ps else None
+    def all_(e):
+        ps = {order.index(p) for p in passes_of(e[1]) if p in order}
+        return ps or {at}
+    if not errs:
+        return errs
+    firsts = [first(e) for e in errs if first(e) is not None]
+    if not firsts:
+        return errs
+    earliest = min(firsts)
+    if earliest > at:
+        return []
+    return [e for e in errs if first(e) is None or earliest in all_(e)]
+
+cases = [f for f in sexps(os.path.join(spec, 'pony-0.78.2.conformance'))
+         if isinstance(f, list) and f and f[0] == 'case']
+counts = Counter()
+log = open('/tmp/hoof-conformance.' + mode, 'w')
+for c in cases:
+    name = val(c[1])
+    if filt and not filt.search(name):
+        continue
+    d = os.path.join(spec, 'conformance', name)
+    stop = part(c, 'pass')[0]
+    expect = part(c, 'expect')[0]
+    root = None
+    magic = [(val(f[1]), val(f[2])) for f in (part(c, 'fixture') or []) if f[0] == 'magic']
+    if magic:
+        root = tempfile.mkdtemp(prefix='hoof-fixture')
+        for n, p in magic:
+            os.symlink(os.path.join(d, p), os.path.join(root, n))
+    errs = check(d, c, root)
+    if root:
+        shutil.rmtree(root, ignore_errors=True)
+    if errs is None:
+        counts['crash'] += 1
+        log.write('%s CRASH\n' % name)
+        if verbose: print('CRASH', name)
+        continue
+    errs = by_pass(errs, stop)
+    msgs = [m for _, m in errs]
+    ok = False
+    if expect == 'accept':
+        counts['accept'] += 1
+        ok = not errs
+        if not ok and verbose: print('FALSE %s: %s' % (name, msgs[0]))
+    elif expect == 'reject':
+        counts['reject'] += 1
+        ok = bool(errs)
+        if not ok and verbose: print('MISSED', name)
+    elif expect[0] == 'errors':
+        want = [val(w) for w in expect[1:]]
+        counts['errors'] += 1
+        ok = len(want) == len(msgs) and all(w in g for w, g in zip(want, msgs))
+        if not ok and verbose:
+            print('%s %s: want %r got %r' % ('INEXACT' if msgs else 'MISSED', name, want, msgs))
+    elif expect[0] == 'first-error':
+        line, want = expect[1], val(expect[2])
+        counts['first'] += 1
+        ok = bool(errs) and errs[0][0] == line and want in errs[0][1]
+        if not ok and verbose:
+            print('FIRST %s: want %d %r got %r' % (name, line, want, errs[0] if errs else None))
+    kind = expect if isinstance(expect, str) else expect[0]
+    if ok:
+        counts[kind + '-ok'] += 1
+    log.write('%s %s %s\n' % (name, kind, 'OK' if ok else 'NO'))
+log.close()
+total = sum(counts[k] for k in ('accept', 'reject', 'errors', 'first'))
+good = sum(counts[k + '-ok'] for k in ('accept', 'reject', 'errors', 'first-error'))
+print('ponyc\'s result on %d of %d programs: accepts %d of %d, rejects %d of %d, '
+      'exactly its messages %d of %d, its first error %d of %d; crashes %d' % (
+      good, total + counts['crash'], counts['accept-ok'], counts['accept'],
+      counts['reject-ok'], counts['reject'], counts['errors-ok'], counts['errors'],
+      counts['first-error-ok'], counts['first'], counts['crash']))

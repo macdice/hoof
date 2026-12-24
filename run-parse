@@ -1,0 +1,8 @@
+#!/bin/sh
+# Parse every source file of ponyc's standard library.
+cd "$(dirname "$0")"
+PKGS=${PONY_PACKAGES:-/tmp/ponyc-061/packages}
+files=$(find "$PKGS" -name '*.pony' | sort)
+n=$(echo "$files" | wc -l)
+if ./build/hoof --parse $files; then echo "parsed all $n files of $PKGS"
+else echo "parse errors"; exit 1; fi

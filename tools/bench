@@ -1,0 +1,58 @@
+#!/bin/sh
+# tools/bench [NAME...]: build each program in bench/ with ponyc 0.78
+# (release, its LLVM and libponyrt) and with hoof (its own back end and
+# runtime, linked with libc), check that both print the same, and time
+# them: best of RUNS (3) wall-clock runs each.  Prints a table and the
+# geometric mean of hoof's time over ponyc's.
+# PONYC: ponyc 0.78 (/tmp/ponyc-main/build/release/ponyc);
+# PONYC_PKGS: its packages; BENCH_THREADS: workers for both (default 2,
+# --ponymaxthreads); HOOF_FLAGS: more flags for hoof.
+here=$(cd "$(dirname "$0")/.." && pwd)
+ponyc=${PONYC:-/tmp/ponyc-main/build/release/ponyc}
+pkgs=${PONYC_PKGS:-/tmp/ponyc-main/packages}
+runs=${RUNS:-3}
+threads=${BENCH_THREADS:-2}
+w=/tmp/hoof-bench
+mkdir -p $w
+export PONYPATH=$pkgs
+names=${*:-$(ls $here/bench)}
+
+# Best wall-clock seconds of $runs runs of "$@".
+best() {
+  b=""
+  i=0
+  while [ $i -lt $runs ]; do
+    s=$(date +%s.%N)
+    "$@" > /dev/null 2>&1
+    e=$(date +%s.%N)
+    t=$(echo "$e - $s" | bc)
+    if [ -z "$b" ] || [ $(echo "$t < $b" | bc) -eq 1 ]; then b=$t; fi
+    i=$((i + 1))
+  done
+  printf "%.3f" $b
+}
+
+printf "%-14s %9s %9s %7s  %s\n" bench ponyc hoof ratio check
+logsum=0
+n=0
+for name in $names; do
+  d=$here/bench/$name
+  [ -f $d/main.pony ] || continue
+  (cd $w && $ponyc -b $name-ponyc $d > $w/$name-ponyc.log 2>&1) ||
+    { echo "$name: ponyc failed"; continue; }
+  $here/build/hoof --emit exe --builtin $pkgs/builtin $HOOF_FLAGS \
+    -o $w/$name-hoof $d > $w/$name-hoof.log 2>&1 ||
+    { echo "$name: hoof failed"; continue; }
+  a=$($w/$name-ponyc --ponymaxthreads $threads 2>&1)
+  b=$(HOOF_THREADS=$threads $w/$name-hoof --ponymaxthreads $threads 2>&1)
+  ok=same
+  [ "$a" = "$b" ] || ok="DIFFERS ($a / $b)"
+  tp=$(best $w/$name-ponyc --ponymaxthreads $threads)
+  th=$(best $w/$name-hoof --ponymaxthreads $threads)
+  ratio=$(echo "scale=3; $th / $tp" | bc)
+  printf "%-14s %9s %9s %7s  %s\n" $name $tp $th $ratio "$ok"
+  logsum=$(echo "scale=6; $logsum + l($th / $tp)" | bc -l)
+  n=$((n + 1))
+done
+[ $n -gt 0 ] && printf "geometric mean of hoof/ponyc: %.2f\n" \
+  $(echo "scale=6; e($logsum / $n)" | bc -l)

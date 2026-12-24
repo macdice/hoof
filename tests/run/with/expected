@@ -1,0 +1,10 @@
+open a
+using a
+close a
+got 7
+open b
+open c
+using b and using c
+close c
+close b
+error passed through

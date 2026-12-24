@@ -1,0 +1,23 @@
+#!/bin/sh
+# tools/sync-spec [SHANKS]: copy the shared specification of Pony 0.78.2
+# (spec/pony-0.78.2: the rules, goals, grammar, trace, messages,
+# platforms, packages and the conformance suite), which Shanks, schanks
+# and hoof each keep an identical copy of, from Shanks
+# (https://github.com/macdice/shanks), noting the commit in spec/SOURCE;
+# then regenerate src/sema/cap_rules.pony.  SHANKS is a checkout
+# (default: a fresh clone).  Run ./run-rules and tools/conformance after.
+set -e
+export PONYPATH=${PONYPATH:-/tmp/ponyc-061/packages}
+cd "$(dirname "$0")/.."
+src=$1
+if [ -z "$src" ]; then
+  src=$(mktemp -d)/shanks
+  git clone -q --depth 1 https://github.com/macdice/shanks "$src"
+fi
+rm -rf spec/pony-0.78.2
+cp -r "$src"/spec/pony-0.78.2 spec/
+commit=$(git -C "$src" rev-parse HEAD)
+printf 'https://github.com/macdice/shanks %s\n' "$commit" > spec/SOURCE
+echo "spec from Shanks $commit"
+make -s rules
+git status --short spec src/sema/cap_rules.pony | head

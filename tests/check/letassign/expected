@@ -1,0 +1,2 @@
+main.pony:4:5: can't reassign to a let local
+main.pony:4:7: left side must be something that can be assigned to
