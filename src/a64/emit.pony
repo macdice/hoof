@@ -52,9 +52,9 @@ class A64Func
   let f: Func
   let n: USize
   let out: String ref = String
-  let _slot: MapIs[Instr box, USize] = MapIs[Instr box, USize]   // values
-  let _mem: MapIs[Instr box, USize] = MapIs[Instr box, USize]    // `slot`s
-  let _phitmp: MapIs[Instr box, USize] = MapIs[Instr box, USize]
+  let _slot: MapKey[Instr box, USize] = MapKey[Instr box, USize]   // values
+  let _mem: MapKey[Instr box, USize] = MapKey[Instr box, USize]    // `slot`s
+  let _phitmp: MapKey[Instr box, USize] = MapKey[Instr box, USize]
   var _frame: USize = 0      // bytes of slots, above the outgoing area
   var _outgoing: USize = 0   // the calls' stack arguments, at sp
   var _sret: USize = 0       // where x8 is kept, for an aggregate result
@@ -63,7 +63,7 @@ class A64Func
   var _next: (Block box | None) = None
   // Values kept in a callee-saved register, and the registers used,
   // with the slots they are saved in.
-  let _home: MapIs[Instr box, String] = MapIs[Instr box, String]
+  let _home: MapKey[Instr box, String] = MapKey[Instr box, String]
   let _saved: Array[(String, USize)] = Array[(String, USize)]
 
   new create(m': IrModule box, f': Func, n': USize) =>
@@ -133,7 +133,7 @@ class A64Func
     """The callee-saved registers given to the values used most."""
     // A block between a later block's back edge and it is in a loop:
     // each loop around it makes its uses count eight times.
-    let index = MapIs[Block box, USize]
+    let index = MapKey[Block box, USize]
     var k: USize = 0
     for b in f.blocks.values() do index(b) = k; k = k + 1 end
     let depth = Array[USize].init(0, f.blocks.size())
@@ -152,7 +152,7 @@ class A64Func
       end
       k = k + 1
     end
-    let weight = MapIs[Instr box, USize]
+    let weight = MapKey[Instr box, USize]
     let count = {ref(v: Instr box, w: USize)(weight) =>
       if ((A64.kind(v.ty) == "int") or (A64.kind(v.ty) == "float")) and (v.op != "slot") then
         weight(v) = try weight(v)? + w else w end

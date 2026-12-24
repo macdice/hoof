@@ -15,7 +15,7 @@ primitive ScalarObjects
   fun apply(f: Func) =>
     let entry = try f.blocks(0)? else return end
     // Each allocation's uses.
-    let allocs = SetIs[Instr]
+    let allocs = SetKey[Instr]
     for b in f.blocks.values() do
       for i in b.instrs.values() do
         if (i.op == "call") and (i.aux == "pony_alloc") and (i.targets.size() == 0)
@@ -27,9 +27,9 @@ primitive ScalarObjects
     end
     if allocs.size() == 0 then return end
     // (Each use's argument: a load's 0, a store's 1.)
-    let uses = MapIs[Instr, Array[Instr]]
+    let uses = MapKey[Instr, Array[Instr]]
     for a in allocs.values() do uses(a) = Array[Instr] end
-    let bad = SetIs[Instr]
+    let bad = SetKey[Instr]
     for b in f.blocks.values() do
       for i in b.instrs.values() do
         var k: USize = 0

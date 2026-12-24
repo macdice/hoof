@@ -95,7 +95,7 @@ primitive Inline
           end
         end
         if calls.size() == 0 then break end
-        let repl = MapIs[Instr, Operand]
+        let repl = MapKey[Instr, Operand]
         var any = false
         for (b, c) in calls.values() do
           let g = try funcs(c.aux)? else continue end
@@ -115,7 +115,7 @@ primitive Inline
       end
     end
 
-  fun _inline(f: Func, b0: Block, c: Instr, g: Func, repl: MapIs[Instr, Operand])
+  fun _inline(f: Func, b0: Block, c: Instr, g: Func, repl: MapKey[Instr, Operand])
     : Bool
   =>
     // Where the call is (it may have moved to a continuation block).
@@ -179,16 +179,16 @@ primitive Inline
       else None
       end
     // Copy g's blocks.
-    let bmap = MapIs[Block box, Block]
+    let bmap = MapKey[Block box, Block]
     for gb in g.blocks.values() do bmap(gb) = f.new_block("inl") end
-    let imap = MapIs[Instr box, Operand]
+    let imap = MapKey[Instr box, Operand]
     var pi: USize = 0
     for p in g.params.values() do
       try imap(p) = c.args(pi)? end
       pi = pi + 1
     end
     // Results first, so that a use before its definition (a phi) maps.
-    let made = MapIs[Instr box, Instr]
+    let made = MapKey[Instr box, Instr]
     for gb in g.blocks.values() do
       for gi in gb.instrs.values() do
         let ni = f.instr(gi.op, gi.ty)
@@ -242,7 +242,7 @@ primitive Inline
     end
     true
 
-  fun _map(o: Operand, imap: MapIs[Instr box, Operand]): Operand =>
+  fun _map(o: Operand, imap: MapKey[Instr box, Operand]): Operand =>
     match o.reg
     | let r: Instr => try imap(r)? else o end
     else o

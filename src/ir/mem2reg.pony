@@ -4,11 +4,11 @@ class Cfg
   """Predecessors, reverse postorder and dominators of a function."""
   let f: Func
   let order: Array[Block] = Array[Block]          // reverse postorder
-  let index: MapIs[Block, USize] = MapIs[Block, USize]
-  let preds: MapIs[Block, Array[Block]] = MapIs[Block, Array[Block]]
+  let index: MapKey[Block, USize] = MapKey[Block, USize]
+  let preds: MapKey[Block, Array[Block]] = MapKey[Block, Array[Block]]
   let idom: Array[USize] = Array[USize]           // by index in order
   let children: Array[Array[USize]] = Array[Array[USize]]
-  let frontier: Array[SetIs[Block]] = Array[SetIs[Block]]
+  let frontier: Array[SetKey[Block]] = Array[SetKey[Block]]
 
   new create(f': Func) =>
     f = f'
@@ -20,7 +20,7 @@ class Cfg
     end
     // Reverse postorder, iteratively.
     let post = Array[Block]
-    let seen = SetIs[Block]
+    let seen = SetKey[Block]
     let stack = Array[(Block, USize)]
     try
       stack.push((f.blocks(0)?, 0))
@@ -52,7 +52,7 @@ class Cfg
       index(b) = i
       idom.push(USize.max_value())
       children.push(Array[USize])
-      frontier.push(SetIs[Block])
+      frontier.push(SetKey[Block])
       i = i + 1
     end
     _dominators()
@@ -123,7 +123,7 @@ primitive Mem2Reg
     let promote = _promotable(f)
     if promote.size() == 0 then return end
     let cfg = Cfg(f)
-    let phi_of = MapIs[Instr, Instr]   // phi -> slot
+    let phi_of = MapKey[Instr, Instr]   // phi -> slot
     // Place phis (slots in program order and frontiers in block order,
     // so every compile numbers them the same).
     let slots = Array[Instr]
@@ -139,7 +139,7 @@ primitive Mem2Reg
           if (i.op == "store") and _is(i, 1, slot) then defs.push(b); break end
         end
       end
-      let has = SetIs[Block]
+      let has = SetKey[Block]
       let work = defs.clone()
       while work.size() > 0 do
         try
@@ -172,10 +172,10 @@ primitive Mem2Reg
       end
     end
     // Rename, walking the dominator tree.
-    let stacks = MapIs[Instr, Array[Operand]]
+    let stacks = MapKey[Instr, Array[Operand]]
     for s in promote.values() do stacks(s) = Array[Operand] end
-    let repl = MapIs[Instr, Operand]
-    let dead = SetIs[Instr]
+    let repl = MapKey[Instr, Operand]
+    let dead = SetKey[Instr]
     _rename(cfg, 0, promote, phi_of, stacks, repl, dead)
     // A phi's operand from a block the walk reached after the phi's (a
     // back edge) may be a load replaced since: resolved now.
@@ -202,8 +202,8 @@ primitive Mem2Reg
   fun _is(i: Instr box, k: USize, slot: Instr box): Bool =>
     try i.args(k)?.reg is slot else false end
 
-  fun _promotable(f: Func): SetIs[Instr] =>
-    let cands = SetIs[Instr]
+  fun _promotable(f: Func): SetKey[Instr] =>
+    let cands = SetKey[Instr]
     for b in f.blocks.values() do
       for i in b.instrs.values() do
         if i.op == "slot" then cands.set(i) end
@@ -229,7 +229,7 @@ primitive Mem2Reg
     end
     cands
 
-  fun _resolve(o: Operand, repl: MapIs[Instr, Operand]): Operand =>
+  fun _resolve(o: Operand, repl: MapKey[Instr, Operand]): Operand =>
     var x = o
     while true do
       match x.reg
@@ -239,7 +239,7 @@ primitive Mem2Reg
     end
     x
 
-  fun _top(stacks: MapIs[Instr, Array[Operand]], s: Instr): Operand =>
+  fun _top(stacks: MapKey[Instr, Array[Operand]], s: Instr): Operand =>
     try
       let st = stacks(s)?
       st(st.size() - 1)?
@@ -247,9 +247,9 @@ primitive Mem2Reg
       Operand.const(s.aux, "undef")
     end
 
-  fun _rename(cfg: Cfg, bi: USize, promote: SetIs[Instr],
-    phi_of: MapIs[Instr, Instr], stacks: MapIs[Instr, Array[Operand]],
-    repl: MapIs[Instr, Operand], dead: SetIs[Instr])
+  fun _rename(cfg: Cfg, bi: USize, promote: SetKey[Instr],
+    phi_of: MapKey[Instr, Instr], stacks: MapKey[Instr, Array[Operand]],
+    repl: MapKey[Instr, Operand], dead: SetKey[Instr])
   =>
     let b = try cfg.order(bi)? else return end
     let pushed = Array[Instr]

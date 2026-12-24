@@ -113,7 +113,7 @@ primitive SplitCriticalEdges
   successors, a block of its own, where the phi copies can go.
   """
   fun apply(f: Func) =>
-    let has_phi = SetIs[Block]
+    let has_phi = SetKey[Block]
     for pb in f.blocks.values() do
       try if pb.instrs(0)?.op == "phi" then has_phi.set(pb) end end
     end
@@ -160,7 +160,7 @@ primitive BlockLayout
     try
       let entry = f.blocks(0)?
       // Where each block that only jumps (to a block without phis) goes.
-      let via = MapIs[Block, Block]
+      let via = MapKey[Block, Block]
       for b in f.blocks.values() do
         if (b is entry) or (b.instrs.size() != 1) then continue end
         let t = b.instrs(0)?
@@ -190,7 +190,7 @@ primitive BlockLayout
         end
       end
       // Reverse postorder from the entry (iteratively).
-      let seen = SetIs[Block]
+      let seen = SetKey[Block]
       let post = Array[Block]
       let stack = Array[(Block, USize)]
       stack.push((entry, 0))

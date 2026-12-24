@@ -85,39 +85,39 @@ class X86Func
   let f: Func
   let n: USize
   let out: String ref = String
-  let _slot: MapIs[Instr, I64] = MapIs[Instr, I64]   // value slots
-  let _mem: MapIs[Instr, I64] = MapIs[Instr, I64]    // storage of `slot`s
-  let _phitmp: MapIs[Instr, I64] = MapIs[Instr, I64]
+  let _slot: MapKey[Instr, I64] = MapKey[Instr, I64]   // value slots
+  let _mem: MapKey[Instr, I64] = MapKey[Instr, I64]    // storage of `slot`s
+  let _phitmp: MapKey[Instr, I64] = MapKey[Instr, I64]
   var _frame: I64 = 0
   var _sret: I64 = 0        // where the hidden result pointer is kept
   var _scratch: I64 = 0     // 32 bytes for constants that need memory
   var _saved: I64 = 0       // the six argument registers, saved on entry
-  let _reg: MapIs[Instr, String] = MapIs[Instr, String]   // allocated values
+  let _reg: MapKey[Instr, String] = MapKey[Instr, String]   // allocated values
   // Float values in xmm8-xmm14 (which no template uses), those not live
   // across a call (every xmm register is the callee's to clobber).
-  let _xreg: MapIs[Instr box, String] = MapIs[Instr box, String]
+  let _xreg: MapKey[Instr box, String] = MapKey[Instr box, String]
   let _callee_saved: Array[(String, I64)] = Array[(String, I64)]
   let _used_regs: Set[String] = Set[String]
-  let _fused: SetIs[Instr box] = SetIs[Instr box]   // icmps done by their cbr
+  let _fused: SetKey[Instr box] = SetKey[Instr box]   // icmps done by their cbr
   var _labels: USize = 0
   var _next: (Block box | None) = None   // the block emitted next
   // Values in caller-saved registers across calls, and for each call
   // those to save before it and load after.
-  let _save: SetIs[Instr] = SetIs[Instr]
+  let _save: SetKey[Instr] = SetKey[Instr]
   // Instructions that went into a load's or store's address, and each
   // address's terms (values and scales) and displacement, by its root.
-  let _folded: SetIs[Instr box] = SetIs[Instr box]
-  let _addr: MapIs[Instr box, (Array[(Operand box, USize)], I64)] =
-    MapIs[Instr box, (Array[(Operand box, USize)], I64)]
+  let _folded: SetKey[Instr box] = SetKey[Instr box]
+  let _addr: MapKey[Instr box, (Array[(Operand box, USize)], I64)] =
+    MapKey[Instr box, (Array[(Operand box, USize)], I64)]
   // An address computed by itself (used more than once): one lea, of its
   // terms and displacement, the instructions that make it folded in.
-  let _lea: MapIs[Instr box, (Array[(Operand box, USize)], I64)] =
-    MapIs[Instr box, (Array[(Operand box, USize)], I64)]
+  let _lea: MapKey[Instr box, (Array[(Operand box, USize)], I64)] =
+    MapKey[Instr box, (Array[(Operand box, USize)], I64)]
   // Each value's uses and definition, 10^loop depth each (unscaled).
-  let _raw: MapIs[Instr, F64] = MapIs[Instr, F64]
+  let _raw: MapKey[Instr, F64] = MapKey[Instr, F64]
   // Each value's live ranges (inclusive, sorted, apart).
-  let _segs: MapIs[Instr, Array[(USize, USize)]] = MapIs[Instr, Array[(USize, USize)]]
-  let _saves: MapIs[Instr box, Array[Instr box]] = MapIs[Instr box, Array[Instr box]]
+  let _segs: MapKey[Instr, Array[(USize, USize)]] = MapKey[Instr, Array[(USize, USize)]]
+  let _saves: MapKey[Instr box, Array[Instr box]] = MapKey[Instr box, Array[Instr box]]
 
   new create(m': IrModule box, f': Func, n': USize) =>
     m = m'
@@ -916,7 +916,7 @@ class X86Func
     blocks, an empty endless loop, stays: b itself.)
     """
     var x = b
-    let seen = SetIs[Block box]
+    let seen = SetKey[Block box]
     while true do
       seen.set(x)
       if x.instrs.size() != 1 then break end
@@ -1165,7 +1165,7 @@ class X86Func
     branch: compare, then jump on the condition.  (Just before, so its
     operands are still where the register allocator left them.)
     """
-    let uses = MapIs[Instr, USize]
+    let uses = MapKey[Instr, USize]
     for b in f.blocks.values() do
       for i in b.instrs.values() do
         for a in i.args.values() do
@@ -1206,7 +1206,7 @@ class X86Func
     let clob = Array[USize]
     let hard = Array[USize]   // the clobbers that aren't calls
     let calls = Array[(USize, Instr)]
-    let forced = SetIs[Instr box]
+    let forced = SetKey[Instr box]
     for b in f.blocks.values() do
       for i in b.instrs.values() do
         if _legacy(i) then
@@ -1232,8 +1232,8 @@ class X86Func
     end
     let cand = {(i: Instr box): Bool =>
       (X86.kind(i.ty) == "int") and (i.op != "slot") }
-    let lo_int = MapIs[Instr, USize]
-    let lo_fl = MapIs[Instr, USize]
+    let lo_int = MapKey[Instr, USize]
+    let lo_fl = MapKey[Instr, USize]
     for (x, l) in lo.pairs() do
       if forced.contains(x) then continue end
       if cand(x) then lo_int(x) = l
@@ -1289,8 +1289,8 @@ class X86Func
     end
     try clob(a)? < h else false end
 
-  fun ref _weights(lo: MapIs[Instr, USize], hi: MapIs[Instr, USize])
-    : MapIs[Instr, F64]
+  fun ref _weights(lo: MapKey[Instr, USize], hi: MapKey[Instr, USize])
+    : MapKey[Instr, F64]
   =>
     """
     How much keeping each value in a register saves: its uses and
@@ -1299,7 +1299,7 @@ class X86Func
     is inside a loop when it lies between a loop's header and a block
     that jumps back to it.
     """
-    let idx = MapIs[Block box, USize]
+    let idx = MapKey[Block box, USize]
     var k: USize = 0
     for b in f.blocks.values() do idx(b) = k; k = k + 1 end
     let depth = Array[USize].init(0, f.blocks.size())
@@ -1315,7 +1315,7 @@ class X86Func
         end
       end
     end
-    let w = MapIs[Instr, F64]
+    let w = MapKey[Instr, F64]
     let add = {ref(i: Instr, by: F64)(w) =>
       w(i) = (try w(i)? else 0 end) + by }
     for prm in f.params.values() do add(prm, 1) end
@@ -1339,8 +1339,8 @@ class X86Func
     end
     w
 
-  fun ref _scan(lo: MapIs[Instr, USize], hi: MapIs[Instr, USize],
-    clob: Array[USize], hard: Array[USize], float: Bool, weight: MapIs[Instr, F64])
+  fun ref _scan(lo: MapKey[Instr, USize], hi: MapKey[Instr, USize],
+    clob: Array[USize], hard: Array[USize], float: Bool, weight: MapKey[Instr, F64])
   =>
     """
     Linear scan (Poletto and Sarkar).  Integers: the callee-saved
@@ -1401,7 +1401,7 @@ class X86Func
     // A phi's operands, and the phis a value is an operand of: hints, so
     // that a phi and its operands share a register where their ranges
     // allow, and the copy goes.
-    let mates = MapIs[Instr box, Array[Instr box]]
+    let mates = MapKey[Instr box, Array[Instr box]]
     for b in f.blocks.values() do
       for ph in b.instrs.values() do
         if ph.op != "phi" then continue end
@@ -1553,7 +1553,7 @@ class X86Func
     end
 
   fun ref _free(r: String, ending_ok: Bool, active: Array[Instr],
-    inactive: Array[Instr], hi: MapIs[Instr, USize] box, start: USize,
+    inactive: Array[Instr], hi: MapKey[Instr, USize] box, start: USize,
     segs: Array[(USize, USize)] box, float: Bool, i: (Instr box | None) = None): Bool
   =>
     """
@@ -1611,7 +1611,7 @@ class X86Func
     else false
     end
 
-  fun ref _coalesce(i: Instr, start: USize, hi: MapIs[Instr, USize], float: Bool)
+  fun ref _coalesce(i: Instr, start: USize, hi: MapKey[Instr, USize], float: Bool)
     : ((Instr, String) | None)
   =>
     """
@@ -1643,8 +1643,8 @@ class X86Func
     that make it, each used only there and in its block, go into the
     address; the values they start from live until there instead.
     """
-    let uses = MapIs[Instr box, USize]
-    let def_block = MapIs[Instr box, Block box]
+    let uses = MapKey[Instr box, USize]
+    let def_block = MapKey[Instr box, Block box]
     for b in f.blocks.values() do
       for i in b.instrs.values() do
         def_block(i) = b
@@ -1721,7 +1721,7 @@ class X86Func
     end
 
   fun ref _decompose(o: Operand box, scale: USize, mode: USize, b: Block box,
-    uses: MapIs[Instr box, USize] box, def_block: MapIs[Instr box, Block box] box,
+    uses: MapKey[Instr box, USize] box, def_block: MapKey[Instr box, Block box] box,
     terms: Array[(Operand box, USize)], inner: Array[Instr box], depth: USize)
     : (I64 | None)
   =>
@@ -1785,28 +1785,28 @@ class X86Func
       end
     end
 
-  fun ref _intervals(): (MapIs[Instr, USize], MapIs[Instr, USize], MapIs[Instr, USize]) =>
+  fun ref _intervals(): (MapKey[Instr, USize], MapKey[Instr, USize], MapKey[Instr, USize]) =>
     """
     Each value's interval, from block-level liveness (dense bit sets: a
     function can have thousands of blocks once inlined into).
     """
-    let pos = MapIs[Instr, USize]
+    let pos = MapKey[Instr, USize]
     // (Each instruction's own reference, from a box one.)
-    let own = MapIs[Instr box, Instr]
+    let own = MapKey[Instr box, Instr]
     for prm in f.params.values() do own(prm) = prm end
     for b0 in f.blocks.values() do
       for i0 in b0.instrs.values() do own(i0) = i0 end
     end
-    let first = MapIs[Block, USize]
-    let last = MapIs[Block, USize]
+    let first = MapKey[Block, USize]
+    let last = MapKey[Block, USize]
     // Only values used outside the block that defines them (or by a phi)
     // need block-level liveness; the rest are live from definition to
     // last use, within their block.
-    let def_block = MapIs[Instr, Block box]
+    let def_block = MapKey[Instr, Block box]
     for b0 in f.blocks.values() do
       for i0 in b0.instrs.values() do def_block(i0) = b0 end
     end
-    let global = SetIs[Instr]
+    let global = SetKey[Instr]
     for prm in f.params.values() do global.set(prm) end
     for b1 in f.blocks.values() do
       for i1 in b1.instrs.values() do
@@ -1820,7 +1820,7 @@ class X86Func
         end
       end
     end
-    let index = MapIs[Instr, USize]
+    let index = MapKey[Instr, USize]
     let vals = Array[Instr]
     for prm in f.params.values() do index(prm) = vals.size(); vals.push(prm) end
     // Positions go in steps of four: a value live into a block starts
@@ -1842,7 +1842,7 @@ class X86Func
     end
     let words = (vals.size() + 63) / 64
     let nb = f.blocks.size()
-    let bidx = MapIs[Block, USize]
+    let bidx = MapKey[Block, USize]
     var bi: USize = 0
     for b in f.blocks.values() do bidx(b) = bi; bi = bi + 1 end
     let gen = Array[U64].init(0, nb * words)
@@ -1919,21 +1919,21 @@ class X86Func
     // value live out of a block only as a successor's phi's operand ends
     // at the block's last instruction, so the phi may share its register.
     let has = {(i: Instr box): Bool => (i.ty != "") and (i.op != "slot") }
-    let raw = MapIs[Instr, Array[(USize, USize)]]
+    let raw = MapKey[Instr, Array[(USize, USize)]]
     let add = {ref(v: Instr, x: USize, y: USize)(raw) =>
       try raw(v)?.push((x, y)) else
         let l = Array[(USize, USize)]
         l.push((x, y))
         raw(v) = l
       end }
-    let entry_b = try f.blocks(0)? else return (MapIs[Instr, USize], MapIs[Instr, USize], pos) end
+    let entry_b = try f.blocks(0)? else return (MapKey[Instr, USize], MapKey[Instr, USize], pos) end
     bi = 0
     for b in f.blocks.values() do
       try
         let bf = first(b)?
         let bl = last(b)?
-        let starts = MapIs[Instr, USize]
-        let ends = MapIs[Instr, USize]
+        let starts = MapKey[Instr, USize]
+        let ends = MapKey[Instr, USize]
         if b is entry_b then
           for prm in f.params.values() do starts(prm) = 0; ends(prm) = 0 end
         end
@@ -2031,8 +2031,8 @@ class X86Func
       end
       bi = bi + 1
     end
-    let lo = MapIs[Instr, USize]
-    let hi = MapIs[Instr, USize]
+    let lo = MapKey[Instr, USize]
+    let hi = MapKey[Instr, USize]
     for (v, l) in raw.pairs() do
       // Sorted, and merged where they touch.
       _sort_segs(l)
@@ -2099,7 +2099,7 @@ class X86Func
     end
     false
 
-  fun _insert_active(active: Array[Instr], i: Instr, hi: MapIs[Instr, USize])
+  fun _insert_active(active: Array[Instr], i: Instr, hi: MapKey[Instr, USize])
     ?
   =>
     let e' = hi(i)?
@@ -2107,7 +2107,7 @@ class X86Func
     while (k < active.size()) and (hi(active(k)?)? <= e') do k = k + 1 end
     active.insert(k, i)?
 
-  fun _sort(a: Array[Instr], key: MapIs[Instr, USize]) =>
+  fun _sort(a: Array[Instr], key: MapKey[Instr, USize]) =>
     // Insertion sort is enough for function-sized arrays... but functions
     // can be large, so merge sort.
     if a.size() < 2 then return end
@@ -2115,7 +2115,7 @@ class X86Func
     _msort(a, tmp, 0, a.size(), key)
 
   fun _msort(a: Array[Instr], tmp: Array[Instr], from: USize, to: USize,
-    key: MapIs[Instr, USize])
+    key: MapKey[Instr, USize])
   =>
     if (to - from) < 2 then return end
     let mid = (from + to) / 2

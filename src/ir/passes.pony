@@ -58,7 +58,7 @@ primitive Passes
 primitive UnreachableBlocks
   """Remove blocks that can't be reached from the entry block."""
   fun apply(f: Func) =>
-    let seen = SetIs[Block]
+    let seen = SetKey[Block]
     let work = Array[Block]
     try work.push(f.blocks(0)?) end
     while work.size() > 0 do

@@ -2,7 +2,7 @@ use "collections"
 
 primitive Uses
   """Replace registers by other operands throughout a function."""
-  fun replace(f: Func, repl: MapIs[Instr, Operand]) =>
+  fun replace(f: Func, repl: MapKey[Instr, Operand]) =>
     if repl.size() == 0 then return end
     for b in f.blocks.values() do
       for i in b.instrs.values() do
@@ -14,7 +14,7 @@ primitive Uses
       end
     end
 
-  fun resolve(o: Operand, repl: MapIs[Instr, Operand]): Operand =>
+  fun resolve(o: Operand, repl: MapKey[Instr, Operand]): Operand =>
     var x = o
     var n: USize = 0
     while n < 1000 do
@@ -33,11 +33,11 @@ primitive ConstFold
   branch not taken is then removed by unreachable-blocks).
   """
   fun apply(f: Func) =>
-    let folded = SetIs[Instr]   // left for dead-code removal
+    let folded = SetKey[Instr]   // left for dead-code removal
     var changed = true
     while changed do
       changed = false
-      let repl = MapIs[Instr, Operand]
+      let repl = MapKey[Instr, Operand]
       for b in f.blocks.values() do
         for i in b.instrs.values() do
           if folded.contains(i) then continue end
@@ -285,7 +285,7 @@ primitive DeadCode
     var changed = true
     while changed do
       changed = false
-      let used = SetIs[Instr]
+      let used = SetKey[Instr]
       for b in f.blocks.values() do
         for i in b.instrs.values() do
           for a in i.args.values() do
@@ -340,7 +340,7 @@ primitive ThreadBranches
     var changed = true
     while changed do
       changed = false
-      let uses = MapIs[Instr, USize]
+      let uses = MapKey[Instr, USize]
       for b in f.blocks.values() do
         for i in b.instrs.values() do
           for a in i.args.values() do

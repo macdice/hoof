@@ -23,9 +23,9 @@ primitive Verifier
   fun _func(f: Func, partial: Set[String], known: Set[String],
     errs: Array[String])
   =>
-    let blocks = SetIs[Block]
+    let blocks = SetKey[Block]
     for b in f.blocks.values() do blocks.set(b) end
-    let defined = SetIs[Instr]
+    let defined = SetKey[Instr]
     for p in f.params.values() do defined.set(p) end
     for b in f.blocks.values() do
       for i in b.instrs.values() do defined.set(i) end

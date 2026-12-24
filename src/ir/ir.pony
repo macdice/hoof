@@ -31,6 +31,23 @@ class Operand
       if text.at("@") then Printer.sym(text.substring(1)) else text end
     end
 
+interface box Keyed
+  """Something with a number of its own, the same from run to run."""
+  fun key(): USize
+
+primitive HashKey[A: Keyed #read] is HashFunction[A]
+  """
+  Hashing by that number, where HashIs hashes by address: the order a map
+  of instructions or blocks gives its entries in then doesn't change with
+  where the allocator put them, and neither does the code made from it
+  (with address randomisation, hoof's output differed run to run).
+  """
+  fun hash(x: box->A!): USize => x.key().hash()
+  fun eq(x: box->A!, y: box->A!): Bool => x is y
+
+type MapKey[K: Keyed #read, V] is HashMap[K, V, HashKey[K]]
+type SetKey[K: Keyed #read] is HashSet[K, HashKey[K]]
+
 class Instr
   let op: String
   let ty: String                  // result type, "" if none
@@ -45,6 +62,8 @@ class Instr
     op = op'
     ty = ty'
     id = id'
+
+  fun key(): USize => id
 
   fun is_terminator(): Bool =>
     match op
@@ -61,6 +80,8 @@ class Block
 
   new create(name': String) =>
     name = name'
+
+  fun key(): USize => name.hash()
 
   fun terminated(): Bool =>
     try instrs(instrs.size() - 1)?.is_terminator() else false end
