@@ -71,8 +71,12 @@ class _SyntaxWalk
     if (tps isnt None) and (try n.children(0)?.text == "Main" else false end) then
       err(n.line, "the Main actor cannot have type parameters")
     end
-    if (provides isnt None) and (n.id != Tk.k_type()) and _annotated(n, "nosupertype") then
-      err(n.line, "a 'nosupertype' type cannot specify a provides list")
+    if (provides isnt None) and (n.id != Tk.k_type()) then
+      if _annotated(n, "nosupertype") then
+        err(n.line, "a 'nosupertype' type cannot specify a provides list")
+      else
+        match provides | let p: Node box => for t in p.children.values() do _provides_type(t) end end
+      end
     end
     match tps | let t: Node box => _typeparams(t) end
     match provides | let p: Node box => for t in p.children.values() do _type(t) end end
@@ -193,6 +197,30 @@ class _SyntaxWalk
         _in_constraint = saved
       end
       match _kid(tp, 2) | let d: Node box => _type(d) end
+    end
+
+  fun ref _provides_type(t: Node box): Bool =>
+    """Only interfaces, traits and intersections of them (check_provides_type)."""
+    match t.id
+    | Tk.nominal() =>
+      match _kid(t, 3)
+      | let c: Node box =>
+        err(c.line, "can't specify a capability in a provides type")
+        return false
+      end
+      match _kid(t, 4)
+      | let e: Node box =>
+        err(e.line, "can't specify ephemeral in a provides type")
+        return false
+      end
+      true
+    | Tk.isecttype() =>
+      for k in t.children.values() do if not _provides_type(k) then return false end end
+      true
+    else
+      err(t.line, "invalid provides type. Can only be interfaces, traits and "
+        + "intersects of those.")
+      false
     end
 
   fun ref _constraint_ephemeral(c: Node box) =>

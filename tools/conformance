@@ -74,12 +74,14 @@ for f in errors_file:
 
 def passes_of(msg):
     """The passes of the most specific formats (most literal text) that
-    match: "%s" alone matches anything."""
+    match: "%s" alone matches anything.  One nearly as literal counts
+    too: syntax.c's "invalid %s type. ..." is flatten.c's text with
+    "provides" filled in."""
     found = [(n, p) for r, p, n in formats if r.search(msg)]
     if not found:
         return set()
     most = max(n for n, _ in found)
-    return {p for n, p in found if n == most}
+    return {p for n, p in found if n * 10 >= most * 8}
 
 def check(d, c, root):
     path = [] if root is None else ['--path', root]

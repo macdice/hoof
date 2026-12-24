@@ -94,8 +94,8 @@ Against the shared conformance suite (`tools/conformance`: the 1,824
 programs of spec/pony-0.78.2, ponyc 0.78.2's own checker tests and
 programs made from the grammar for the parser's paths, each run to its
 test's pass and scored as Shanks scores itself), `hoof --check` gives
-ponyc's result on 1,789 (Shanks: 1,812): it accepts 793 of the 796
-programs ponyc accepts and rejects 234 of the 237 it rejects without
+ponyc's result on 1,792 (Shanks: 1,812): it accepts 793 of the 796
+programs ponyc accepts and rejects all 237 it rejects without
 naming messages, gives exactly ponyc's messages for 665 of the 678
 that name them, and ponyc's first error, at its line, for 97 of 113.
 
