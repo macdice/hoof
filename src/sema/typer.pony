@@ -516,7 +516,12 @@ class Typer
         while (e.id == Tk.seq()) and (e.size() == 1) do
           try e = e(0)? else break end
         end
-        if e.id != Tk.call() then return rt end
+        // A call, or a type alone (its create, called with nothing).
+        if (e.id != Tk.call()) and (e.id != Tk.reference()) and (e.id != Tk.dot())
+          and (e.id != Tk.qualify())
+        then
+          return rt
+        end
         let tg = try targets(e)? else return rt end
         if tg.kind != TargetKind.ctor() then return rt end
         match rt
@@ -944,7 +949,11 @@ class Typer
           match Types.lit(m)
           | let tn: TNominal if tn.ent.kind == Tk.k_interface() =>
             match Lookup.method(prog, tn.ent, fn_name)
-            | let am: Method =>
+            // Among several, only one with as many parameters (ponyc's
+            // filter; it also compares capabilities).
+            | let am: Method if (ms.size() == 1) or
+              (try am.params()?.size() == n(3)?.size() else false end)
+            =>
               if w_meth is None then w_meth = am; w_ty = tn else several = true end
             end
           end
@@ -1744,42 +1753,11 @@ class Typer
     t
 
   fun ref _infer_targs(n: Node, m: Method): (Array[Type] | None) =>
-    try
-      let args = n(1)?
-      if args.id != Tk.positionalargs() then return None end
-      let pnodes = Array[Node]
-      for p in m.params()?.children.values() do
-        if p.id == Tk.param() then pnodes.push(p) end
-      end
-      let out = Array[Type]
-      for tp in m.typeparams.values() do
-        var found: (Type | None) = None
-        var i: USize = 0
-        for p in pnodes.values() do
-          let tn = p(1)?
-          if (tn.id == Tk.nominal()) and tn(0)?.is_none() and (tn(1)?.text == tp.name)
-            and tn(2)?.is_none() and (i < args.size())
-          then
-            let a = args(i)?
-            let at = try _pretyped(a)? else
-                let t' = _expr(a)
-                _pretyped(a) = t'
-                t'
-              end
-            match at | let _: TError => return None | let _: TJump => return None end
-            found = Types.with_eph(default_lit(at), Eph.none())
-            break
-          end
-          i = i + 1
-        end
-        match found | let f: Type => out.push(f) else return None end
-      end
-      out
-    else
-      None
-    end
+    _infer_from(n, m, m.typeparams, Scope(m.owner.modl, m.owner, m))
 
-  fun ref _infer_type_ref(n: Node, name: String): (TTypeRef | None) =>
+  fun ref _infer_type_ref(n: Node, name: String, cname: String = "create")
+    : (TTypeRef | None)
+  =>
     try
       let e = match prog.lookup_type(inst.meth.owner.modl, name)
         | let e': Entity => e'
@@ -1788,46 +1766,102 @@ class Typer
       if (e.kind == Tk.k_type()) or (e.typeparams.size() == 0) then return None end
       // Only where no default would do.
       if not e.typeparams(e.typeparams.size() - 1)?.node(2)?.is_none() then return None end
-      let ctor = match Lookup.method(prog, e, "create") | let c: Method => c else return None end
-      let pnodes = Array[Node]
-      for p in ctor.params()?.children.values() do
-        if p.id == Tk.param() then pnodes.push(p) end
+      let ctor = match Lookup.method(prog, e, cname)
+        | let c: Method if c.kind == Tk.k_new() => c
+        else return None
+        end
+      match _infer_from(n, ctor, e.typeparams, Scope(e.modl, e, ctor))
+      | let out: Array[Type] => TTypeRef(TNominal(e, out, e.defcap))
       end
+    end
+
+  fun ref _infer_from(n: Node, m: Method, tps: Array[TypeParam] box, sc: Scope)
+    : (Array[Type] | None)
+  =>
+    """
+    Type arguments from a call's arguments: each parameter's type is
+    matched against its argument's, through type arguments and what the
+    argument's type provides (`Base[T]` against an Impl that is a
+    Middle, which is a Base[String], gives T = String).
+    """
+    try
       let pos = n(1)?
       let named = n(2)?
-      let out = Array[Type]
-      for tp in e.typeparams.values() do
-        var found: (Type | None) = None
-        var i: USize = 0
-        for p in pnodes.values() do
-          let tn = p(1)?
-          if (tn.id == Tk.nominal()) and tn(0)?.is_none() and (tn(1)?.text == tp.name) then
-            var arg: (Node | None) = if (pos.id == Tk.positionalargs()) and (i < pos.size())
-              then pos(i)? else None end
-            if named.id == Tk.namedargs() then
-              for na in named.children.values() do
-                if na(0)?.text == p(0)?.text then arg = na(1)? end
-              end
-            end
-            match arg
-            | let a: Node =>
-              let at = try _pretyped(a)? else
-                  let t' = _expr(a)
-                  _pretyped(a) = t'
-                  t'
-                end
-              found = Types.with_eph(default_lit(at), Eph.none())
-              break
-            end
+      let out = Array[(Type | None)].init(None, tps.size())
+      var i: USize = 0
+      for p in m.params()?.children.values() do
+        if p.id != Tk.param() then continue end
+        var arg: (Node | None) = if (pos.id == Tk.positionalargs()) and (i < pos.size())
+          then pos(i)? else None end
+        if named.id == Tk.namedargs() then
+          for na in named.children.values() do
+            if na(0)?.text == p(0)?.text then arg = na(1)? end
           end
-          i = i + 1
         end
-        match found | let ft: Type => out.push(ft) else return None end
+        i = i + 1
+        let pt = prog.resolve(p(1)?, sc)
+        match arg
+        | let a: Node if Types.has_param(pt) =>
+          let at = try _pretyped(a)? else
+              let t' = _expr(a)
+              _pretyped(a) = t'
+              t'
+            end
+          match at | let _: TError => return None | let _: TJump => return None end
+          _unify(pt, default_lit(at), tps, out)
+        end
       end
-      TTypeRef(TNominal(e, out, e.defcap))
-    else
-      None
+      let r = Array[Type]
+      for t in out.values() do
+        match t | let t': Type => r.push(t') else return None end
+      end
+      r
     end
+
+  fun ref _unify(p: Type, a: Type, tps: Array[TypeParam] box,
+    out: Array[(Type | None)])
+  =>
+    match p
+    | let tp: TParam =>
+      var k: USize = 0
+      for q in tps.values() do
+        if q is tp.param then
+          try if out(k)? is None then out(k)? = Types.with_eph(a, Eph.none()) end end
+          return
+        end
+        k = k + 1
+      end
+    | let pn: TNominal if pn.args.size() > 0 =>
+      match _as_nominal(Types.lit(a), pn.ent)
+      | let an: TNominal =>
+        var k: USize = 0
+        for pa in pn.args.values() do
+          try _unify(pa, an.args(k)?, tps, out) end
+          k = k + 1
+        end
+      end
+    end
+
+  fun ref _as_nominal(a: Type, e: Entity, depth: USize = 0): (TNominal | None) =>
+    """a, or the type it provides, as a type of e."""
+    if depth > 16 then return None end
+    match a
+    | let an: TNominal =>
+      if an.ent is e then return an end
+      for pr in prog.provides(an.ent).values() do
+        let st = Subst(pr, an.ent.typeparams, an.args)
+        match _as_nominal(Types.lit(st), e, depth + 1)
+        | let r: TNominal => return r
+        end
+      end
+    | let ai: TIsect =>
+      for m in ai.types.values() do
+        match _as_nominal(Types.lit(m), e, depth + 1)
+        | let r: TNominal => return r
+        end
+      end
+    end
+    None
 
   fun ref _generic_operand(l: Node): Bool =>
     """
@@ -2083,8 +2117,18 @@ class Typer
       let recv = n(0)?
       let args = Array[Type]
       for a in n(1)?.children.values() do args.push(resolve(a)) end
-      if recv.id == Tk.reference() then
-        match prog.lookup_type(_scope.modl, recv.text)
+      // `pkg.Foo[A]`: a type of another package.
+      let found = if recv.id == Tk.reference() then
+          prog.lookup_type(_scope.modl, recv.text)
+        elseif (recv.id == Tk.dot()) and (recv(0)?.id == Tk.reference()) then
+          match prog.lookup_type(_scope.modl, recv(0)?.text)
+          | let pk: Package =>
+            types(recv(0)?) = TPackageRef(pk)
+            try pk.types(recv(1)?.text)? end
+          end
+        end
+      if found isnt None then
+        match found
         | let e: Entity =>
           if e.kind == Tk.k_type() then return _type_value(n, e, args) end
           let tn = TNominal(e, args, e.defcap)
@@ -2218,6 +2262,16 @@ class Typer
           return _type_call(n, f, tr, want)
         end
       end
+      // `Foo.make(args)`, likewise.
+      if (f.id == Tk.dot()) and (f(0)?.id == Tk.reference()) and
+        (_find_local(f(0)?.text) is None)
+      then
+        match _infer_type_ref(n, f(0)?.text, f(1)?.text)
+        | let tr: TTypeRef =>
+          types(f(0)?) = tr
+          _pretyped(f(0)?) = tr
+        end
+      end
       match f.id
       | Tk.chain() =>
         // `a.>f(args)`: call a.f(args); the value is a.
@@ -2312,9 +2366,23 @@ class Typer
         let targs = Array[Type]
         for a in f(1)?.children.values() do targs.push(resolve(a)) end
         if inner.id == Tk.dot() then
-          let rt = _value_of_type(inner(0)?, _recv_expr(inner(0)?),
-            inner(1)?.text)
+          let rt0 = _recv_expr(inner(0)?)
+          // `pkg.Foo[T](args)`: another package's generic type, called.
+          match rt0
+          | let _: TPackageRef =>
+            let qt = _qualify_value(f)
+            _set(f, qt)
+            match qt
+            | let tr: TTypeRef => return _type_call(n, f, tr, want)
+            end
+            return _method_call(n, f, qt, "create", Array[Type], want)
+          end
+          let rt = _value_of_type(inner(0)?, rt0, inner(1)?.text)
           return _method_call(n, inner(0)?, rt, inner(1)?.text, targs, want)
+        elseif (inner.id == Tk.reference()) and (_find_local(inner.text) isnt None) then
+          // `c[T](args)`, c a value: c.apply[T](args).
+          let vt = _recv_expr(inner)
+          return _method_call(n, inner, vt, "apply", targs, want)
         elseif inner.id == Tk.reference() then
           if (_find_local(inner.text) is None) and
             (Lookup.method(prog, inst.self_ty.ent, inner.text) isnt None)
@@ -2620,13 +2688,8 @@ class Typer
       end
       return first
     | let i: TIsect =>
-      for mt in i.types.values() do
-        match mt
-        | let tn: TNominal =>
-          match Lookup.method(prog, tn.ent, name)
-          | let m: Method => return (m, tn)
-          end
-        end
+      match _isect_method(i, name)
+      | (let m: Method, let tn: TNominal) => return (m, tn)
       end
       _err(n, "couldn't find '" + name + "' in " + Types.string(t))
     | let tu: TTuple =>
@@ -3730,6 +3793,9 @@ class Typer
     `let i = it; while i.has_next() do let x = i.next()?; body end`.
     """
     try
+      if (n(1)?.size() == 1) and (n(1)?(0)?.id == Tk.tuple()) then
+        return _for_multi(n, want)
+      end
       let it = n(1)?
       let itt = default_lit(_expr(it))
       let hn = Node(Tk.call(), n.source, n.line, n.col)
@@ -3766,6 +3832,112 @@ class Typer
       return _branches(b, e, want)
     end
     TError
+
+  fun ref _for_multi(n: Node, want: (Type | None)): Type =>
+    """
+    `for (a, b) in (ia, ib) do body else e end` is, as ponyc 0.78.2's
+    sugar_for, `let $1 = ia; let $2 = ib; while $1.has_next() and
+    $2.has_next() do (let a, let b) = try ($1.next()?, $2.next()?) else
+    break end; body else e end`: the shortest iterator ends the loop.
+    """
+    try
+      let src = n.source
+      let at = {(id: U16, text: String = ""): Node =>
+        Node(id, src, n.line, n.col, text) } ref
+      let call = {(tmp: String, meth: String, partial: Bool): Node =>
+        let c = at(Tk.call())
+        let d = at(Tk.dot())
+        d.add(at(Tk.reference(), tmp))
+        d.add(at(Tk.id(), meth))
+        c.add(d)
+        c.add(at(Tk.none()))
+        c.add(at(Tk.none()))
+        c.add(if partial then at(Tk.question_mark()) else at(Tk.none()) end)
+        c } ref
+      let seq = at(Tk.seq())
+      let nexts = at(Tk.tuple())
+      var cond: (Node | None) = None
+      var k: USize = 0
+      for e in n(1)?(0)?.children.values() do
+        k = k + 1
+        let tmp: String = "$for" + n.line.string() + "_" + n.col.string() + "_" + k.string()
+        let a = at(Tk.assign())
+        let d = at(Tk.k_let())
+        d.add(at(Tk.id(), tmp))
+        d.add(at(Tk.none()))
+        a.add(d)
+        a.add(e)
+        seq.add(a)
+        let hn = call(tmp, "has_next", false)
+        cond = match cond
+          | let c: Node =>
+            let both = at(Tk.k_and())
+            both.add(c)
+            both.add(hn)
+            both
+          else hn end
+        let ns = at(Tk.seq())
+        ns.add(call(tmp, "next", true))
+        nexts.add(ns)
+      end
+      let tbody = at(Tk.seq())
+      tbody.add(nexts)
+      let tels = at(Tk.seq())
+      let brk = at(Tk.k_break())
+      brk.add(at(Tk.none()))
+      tels.add(brk)
+      let t = at(Tk.k_try())
+      t.add(tbody)
+      t.add(tels)
+      t.add(at(Tk.none()))
+      let bind = at(Tk.assign())
+      bind.add(_for_targets(n(0)?))
+      bind.add(t)
+      let body = at(Tk.seq())
+      body.add(bind)
+      body.add(n(2)?)
+      let c = at(Tk.seq())
+      c.add(cond as Node)
+      let w = at(Tk.k_while())
+      w.add(c)
+      w.add(body)
+      w.add(n(3)?)
+      seq.add(w)
+      desugared(n) = seq
+      return _expr(seq, want)
+    end
+    TError
+
+  fun ref _for_targets(ids: Node): Node =>
+    """A for's names as the left side of an assignment of new locals."""
+    match ids.id
+    | Tk.idseq() =>
+      let t = Node(Tk.tuple(), ids.source, ids.line, ids.col)
+      for c in ids.children.values() do t.add(_for_targets(c)) end
+      t
+    | Tk.id() =>
+      let d = Node(Tk.k_let(), ids.source, ids.line, ids.col)
+      d.add(Node(Tk.id(), ids.source, ids.line, ids.col, ids.text))
+      d.add(Node(Tk.none(), ids.source, ids.line, ids.col))
+      d
+    else ids
+    end
+
+  fun ref _isect_method(i: TIsect, name: String): ((Method, TNominal) | None) =>
+    """The first member of an intersection, nested ones too, with the method."""
+    for mt in i.types.values() do
+      match Types.lit(mt)
+      | let tn: TNominal =>
+        match Lookup.method(prog, tn.ent, name)
+        | let m: Method => return (m, tn)
+        end
+      | let ni: TIsect =>
+        match _isect_method(ni, name)
+        | (let m: Method, let tn: TNominal) => return (m, tn)
+        end
+      end
+    end
+    None
 
   fun ref tuple_view(t: Type, arity: USize): (TTuple | None) =>
     """
@@ -4578,19 +4750,144 @@ class Typer
     end
     TError
 
+  fun ref _array_elem(want: Type, elems: Array[Node]): (Type | None) =>
+    """
+    The element type of an array literal from what is wanted, as ponyc's
+    infer_element_type: an Array's, or an interface's that Array matches
+    (by `apply(USize): E ?` or `values(): Iterator[E]`), the most
+    specific one, and failing that the one all elements fit.
+    """
+    let cands = Array[Type]
+    _array_elems(want, cands)
+    // Equivalent ones once.
+    var ts = Array[Type]
+    for c in cands.values() do
+      var dup = false
+      for d in ts.values() do
+        if Subtype.is_sub(prog, c, d, true) and Subtype.is_sub(prog, d, c, true) then
+          dup = true
+        end
+      end
+      if not dup then ts.push(c) end
+    end
+    // The most specific.
+    if ts.size() > 1 then
+      let r = Array[Type]
+      for sup in ts.values() do
+        var above = false
+        for sub in ts.values() do
+          if (sub isnt sup) and Subtype.is_sub(prog, sub, sup, true) then above = true end
+        end
+        if not above then r.push(sup) end
+      end
+      ts = r
+    end
+    // The ones every element fits.
+    if ts.size() > 1 then
+      let r = Array[Type]
+      for c in ts.values() do
+        var all = true
+        for el in elems.values() do
+          let elt = try _pretyped(el)? else
+              let t' = _expr(el)
+              _pretyped(el) = t'
+              t'
+            end
+          match Types.lit(elt) | let _: TLit => break | let _: TError => break end
+          if not Subtype.is_sub(prog, elt, Types.with_eph(c, Eph.none()), true) then
+            all = false
+          end
+        end
+        if all then r.push(c) end
+      end
+      ts = r
+    end
+    try if ts.size() == 1 then return ts(0)? end end
+    None
+
+  fun ref _array_elems(want: Type, out: Array[Type]) =>
+    match Types.lit(want)
+    | let w: TNominal =>
+      if w.ent.name == "Array" then
+        try out.push(w.args(0)?) end
+        return
+      end
+      if w.ent.kind != Tk.k_interface() then return end
+      let found = try _apply_elem(w)? else try _values_elem(w)? end end
+      match found
+      | let e: Type =>
+        try
+          let arr = prog.builtin_entity("Array") as Entity
+          let guess = TNominal(arr, [e], Cap.ciso(), Eph.ephemeral())
+          if Subtype.is_sub(prog, guess, w, true) then out.push(e) end
+        end
+      end
+    | let a: TArrow => _array_elems(a.right, out)
+    | let p: TParam =>
+      match p.param.constraint | let c: Type => _array_elems(c, out) end
+    | let u: TUnion => for m in u.types.values() do _array_elems(m, out) end
+    | let i: TIsect => for m in i.types.values() do _array_elems(m, out) end
+    end
+
+  fun ref _apply_elem(w: TNominal): Type ? =>
+    let m = Lookup.method(prog, w.ent, "apply") as Method
+    if (m.cap != Cap.cbox()) or (m.typeparams.size() > 0) or not m.partial() then error end
+    let ps = m.params()?
+    if ps.size() != 1 then error end
+    let pt = prog.resolve(ps(0)?(1)?, Scope(w.ent.modl, w.ent, m))
+    match pt
+    | let n: TNominal if n.ent.name == "USize" => None
+    else error
+    end
+    _strip_this(Subst(prog.resolve(m.result()?, Scope(w.ent.modl, w.ent, m)),
+      w.ent.typeparams, w.args))
+
+  fun ref _values_elem(w: TNominal): Type ? =>
+    let m = Lookup.method(prog, w.ent, "values") as Method
+    if (m.cap != Cap.cbox()) or (m.typeparams.size() > 0) or m.partial()
+      or (m.params()?.size() != 0)
+    then
+      error
+    end
+    match prog.resolve(m.result()?, Scope(w.ent.modl, w.ent, m))
+    | let it: TNominal if (it.ent.name == "Iterator") and (it.args.size() == 1) =>
+      _strip_this(Subst(it.args(0)?, w.ent.typeparams, w.args))
+    else error
+    end
+
+  fun _strip_this(t: Type): Type =>
+    """Without `this->` viewpoints, distributed ones included."""
+    match t
+    | let a: TArrow =>
+      match a.left | let _: TThis => a.right else t end
+    | let u: TUnion =>
+      let ts = Array[Type]
+      for m in u.types.values() do ts.push(_strip_this(m)) end
+      TUnion(ts)
+    | let i: TIsect =>
+      let ts = Array[Type]
+      for m in i.types.values() do ts.push(_strip_this(m)) end
+      TIsect(ts)
+    | let tu: TTuple =>
+      let ts = Array[Type]
+      for m in tu.elems.values() do ts.push(_strip_this(m)) end
+      TTuple(ts)
+    | let al: TAlias => _strip_this(al.expand())
+    else t
+    end
+
   fun ref _array(n: Node, want: (Type | None)): Type =>
     try
       var et: (Type | None) = None
       if not n(0)?.is_none() then
         et = resolve(n(0)?)
-      else
-        match want
-        | let w: TNominal if w.ent.name == "Array" => et = w.args(0)?
-        end
       end
       let elems = Array[Node]
       if not n(1)?.is_none() then
         for e in n(1)?.children.values() do elems.push(e) end
+      end
+      match want
+      | let w: Type if n(0)?.is_none() => et = _array_elem(w, elems)
       end
       var joined: Type = TJump
       let elts = Array[Type]
@@ -4637,6 +4934,16 @@ class Typer
         var safe = true
         for t in elts.values() do if not _safe_write(w.cap, t) then safe = false end end
         if safe then cap = w.cap end
+      | let w: Type =>
+        // Another type (an interface Array matches) that only a
+        // recovered array is: recovered to iso, as ponyc does.
+        let r = TNominal(arr_e, [elem_t], Cap.cref(), Eph.ephemeral())
+        let i = TNominal(arr_e, [elem_t], Cap.ciso(), Eph.ephemeral())
+        if not Subtype.is_sub(prog, r, w, true) and Subtype.is_sub(prog, i, w, true) then
+          var safe = true
+          for t in elts.values() do if not _safe_write(Cap.ciso(), t) then safe = false end end
+          if safe then cap = Cap.ciso() end
+        end
       end
       return TNominal(arr_e, [elem_t], cap, Eph.ephemeral())
     end

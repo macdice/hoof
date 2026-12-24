@@ -43,6 +43,15 @@ needs a plan.
   current-facts), allocation and GC (a quarter), and V.equal.  A
   generated Pony engine was tried and dropped: 56-93k lines, against
   resolve.pony's 800.
+- **Overloads by iftype guard in the checks**: 0.78.2's Array and Map
+  `clone` have a second form, `iso^` where the elements are val, picked
+  by an iftype guard.  ponyc then rejects `let x = a.clone(); x.push(..)`
+  (x is iso), but `hoof --check` and the rules take the first form and
+  accept it.  Lowering picks the right one (Lookup.select); the checks
+  should too.
+- **compile_error under ifdef**: `ifdef not openssl_3.0.x then
+  compile_error "..." end` (net/_ssl_init) stops ponyc with no flag
+  given; hoof compiles on and leaves it to the linker.
 - Match-capture soundness (task 27).
 - The shared grammar (`pony-0.78.grammar`) in place of the hand-written
   parser (task 40).

@@ -382,15 +382,21 @@ primitive Lookup
       if not own.implicit then return own end
       implicit = own
     end
+    // A default body wins over an abstract declaration of the same
+    // method in another trait provided, whichever comes first (ponyc
+    // 0.78.2: trait-default-body tests).
+    var abstract: (Method | None) = None
     for p in prog.provides(e).values() do
       match p
       | let n: TNominal =>
         match method(prog, n.ent, name)
-        | let m: Method => return m
+        | let m: Method =>
+          if m.has_body() then return m end
+          if abstract is None then abstract = m end
         end
       end
     end
-    implicit
+    match abstract | let m: Method => m else implicit end
 
   fun select(prog: Program, m: Method, self_ty: TNominal, targs: Array[Type])
     : Method

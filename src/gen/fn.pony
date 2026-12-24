@@ -242,6 +242,7 @@ class FnGen
         if safe then _safe_loops.set(n) end
         _mark_loops(n(0)?, safe); _mark_loops(n(1)?, false); _mark_loops(n(2)?, safe)
       | Tk.k_for() =>
+        try return _mark_loops(typer.desugared(n)?, safe) end
         if safe then _safe_loops.set(n) end
         _mark_loops(n(1)?, false); _mark_loops(n(2)?, safe); _mark_loops(n(3)?, safe)
       | Tk.k_try() =>
@@ -641,7 +642,9 @@ class FnGen
     | Tk.k_ifdef() | Tk.k_iftype() => _static_if(n)
     | Tk.k_while() => _while(n)
     | Tk.k_repeat() => _repeat(n)
-    | Tk.k_for() => _for(n)
+    | Tk.k_for() =>
+      try return gen(typer.desugared(n)?) end   // over several iterators
+      _for(n)
     | Tk.k_match() => _match(n)
     | Tk.k_try() => _try(n)
     | Tk.k_let() | Tk.k_var() => none_val()   // a local with no value yet
