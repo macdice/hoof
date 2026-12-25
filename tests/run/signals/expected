@@ -1,0 +1,7 @@
+raising
+got SIGUSR1, 1 so far
+raising
+got SIGUSR1, 2 so far
+raising
+got SIGUSR1, 3 so far
+handler disposed

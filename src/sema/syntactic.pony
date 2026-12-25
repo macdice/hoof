@@ -368,16 +368,6 @@ primitive SyntaxChecks
     else false
     end
 
-  fun _same_written(a: Node box, b: Node box): Bool =>
-    if (a.id != b.id) or (a.text != b.text) or (a.children.size() != b.children.size())
-    then return false end
-    var i: USize = 0
-    while i < a.children.size() do
-      try if not _same_written(a.children(i)?, b.children(i)?) then return false end end
-      i = i + 1
-    end
-    true
-
   fun _has_anon(t: Type): Bool =>
     """A lambda type (an anonymous interface), which may hide parameters."""
     match t

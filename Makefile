@@ -1,5 +1,4 @@
 # hoof: a Pony compiler written in Pony.
-PONYC ?= ponyc
 
 build/hoof: $(shell find src -name '*.pony')
 	./build.sh

@@ -1,15 +1,17 @@
 #!/bin/sh
 # tools/full-programs [MODE] [TESTS]: run ponyc's full-program tests
-# (test/full-program-tests in ponyc's source, TESTS) compiled by hoof,
+# (test/full-program-tests in ponyc's source, TESTS; by default those
+# `tools/fetch-packages tests` fetches) compiled by hoof,
 # checking each as ponyc's runner does: the exit code
 # (expected-exit-code.txt, else 0) and, when given, stdout exactly
 # (expected-stdout.txt), with stdin.txt and program-args.txt.
 #   MODE exe     hoof's back end and runtime, linked with libc (default),
-#                with ponyc 0.78's builtin and packages (PONYC_PKGS)
+#                with ponyc 0.78.2's packages (PONYC_PKGS: by default
+#                those tools/fetch-packages fetched)
 #        exe1    the same with one worker (HOOF_THREADS=1)
 #        a64     cross-compiled for aarch64 (aarch64-linux-gnu-gcc), run
 #                under qemu-aarch64
-#        ponyc   ponyc 0.78 itself (PONYC), the reference
+#        ponyc   ponyc 0.78.2 itself (PONYC, from PATH), the reference
 # FP_TAG names the results instead of MODE.  TESTS may also be hoof's own
 # tests in the same form, tests/full.
 # A test's C files are compiled by hoof with its package; a c-src
@@ -18,13 +20,14 @@
 # /tmp/hoof-fp.MODE (one line per test: NAME RESULT) and are summed.
 mode=${1:-exe}
 tag=${FP_TAG:-$mode}
-tests=${2:-/tmp/ponyc-0782/test/full-program-tests}
 here=$(cd "$(dirname "$0")/.." && pwd)
+"$here/tools/fetch-packages" tests
+tests=${2:-$here/build/ponyc-0.78.2/test/full-program-tests}
 w=/tmp/hoof-fp-work.$tag
 out=/tmp/hoof-fp.$tag
 rm -rf $w; mkdir -p $w; : > $out
-pkgs=${PONYC_PKGS:-/tmp/ponyc-0782/packages}
-ponyc=${PONYC:-/tmp/ponyc-0782/build/release/ponyc}
+pkgs=${PONYC_PKGS:-$here/packages}
+ponyc=${PONYC:-ponyc}
 export PONYPATH=$pkgs
 flags=""; run=""; limit=30
 if [ $mode = a64 ]; then
@@ -35,7 +38,7 @@ fi
 # The c-src libraries, as ponyc's test build makes them.
 lib=$w/test_lib
 mkdir -p $lib
-src=${PONYC_SRC:-/tmp/ponyc-0782}
+src=${PONYC_SRC:-$here/build/ponyc-0.78.2}
 for c in $tests/*/c-src/*.c $tests/*/c-src/*.cc; do
   [ -f "$c" ] || continue
   t=$(basename $(dirname $(dirname $c)))

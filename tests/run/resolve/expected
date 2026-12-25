@@ -1,0 +1,14 @@
+localhost http: 127.0.0.1 port 80
+127.0.0.1 7: 127.0.0.1 port 7
+localhost 0 (any family): 127.0.0.1 port 0
+127.0.0.1: ip4 true, ip6 false
+1.2.3: ip4 false, ip6 false
+256.0.0.1: ip4 false, ip6 false
+::1: ip4 false, ip6 true
+fe80::1:2: ip4 false, ip6 true
+2001:db8::8:800:200c:417a: ip4 false, ip6 true
+::ffff:10.0.0.1: ip4 false, ip6 true
+1::2::3: ip4 false, ip6 false
+localhost: ip4 false, ip6 false
+listening on 127.0.0.1
+connected to localhost by name

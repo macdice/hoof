@@ -130,6 +130,9 @@ actor Main
         end
       end
     end
+    // Then the standard library tools/fetch-packages fetched: packages/
+    // beside lib/ (where the runtime is).
+    loader.search.push(Path.join(Path.dir(Path.dir(hoof_builtin)), "packages"))
     // The builtin package is ponyc's (0.78.2's), found as ponyc finds it,
     // on the package path, unless --builtin names one.
     if builtin_dir == "" then
@@ -141,7 +144,8 @@ actor Main
         end
       end
       if builtin_dir == "" then
-        env.err.print("hoof: no builtin package on the package path (PONYPATH, --path)")
+        env.err.print("hoof: no builtin package on the package path (--path, "
+          + "PONYPATH, packages/: tools/fetch-packages)")
         env.exitcode(2)
         return
       end

@@ -3,11 +3,8 @@
 # and converter with hoof itself, unchecked (proto-pony); run every goal
 # of spec/pony-0.78.2/pony-0.78.2.goals through the rule interpreter (src/rules);
 # check that src/sema/cap_rules.pony is what the converter makes; and
-# check the generated Pony against the goals too (tools/check-cap-rules,
-# built with ponyc).
+# check the generated Pony against the goals too (tools/check-cap-rules).
 cd "$(dirname "$0")"
-export PONYPATH=${PONYPATH:-/tmp/ponyc-0782/packages}
-PONYC=${PONYC:-/tmp/ponyc-0782/build/release/ponyc}
 w=/tmp/hoof-rules; mkdir -p $w
 ./build/hoof --unchecked --emit exe -o $w/rules2pony tools/rules2pony || exit 1
 ./build/hoof --unchecked --emit exe -o $w/rules-goals tools/rules-goals || exit 1
@@ -19,8 +16,8 @@ if ! cmp -s $w/cap_rules.pony src/sema/cap_rules.pony; then
   diff src/sema/cap_rules.pony $w/cap_rules.pony | head -20
   exit 1
 fi
-(cd $w && $PONYC -b check-cap-rules "$OLDPWD/tools/check-cap-rules" > ponyc.log 2>&1) ||
-  { echo "couldn't build tools/check-cap-rules"; tail -20 $w/ponyc.log; exit 1; }
+./build/hoof -o $w/check-cap-rules tools/check-cap-rules > $w/build.log 2>&1 ||
+  { echo "couldn't build tools/check-cap-rules"; tail -20 $w/build.log; exit 1; }
 $w/check-cap-rules < spec/pony-0.78.2/pony-0.78.2.goals > $w/check.log; rc=$?
 grep -Ev "^(▷|⊑|⇝|≈|𝕊) " $w/check.log; echo "(listed in $w/check.log)"
 # With TRACE=FILE (a trace from Shanks's tools/ops-trace.el, xz or not):
@@ -31,8 +28,8 @@ TRACE=${TRACE:-spec/pony-0.78.2/pony-0.78.2.trace.xz}
 if [ -n "$TRACE" ]; then
   case "$TRACE" in *.xz) xz -dc "$TRACE" > $w/trace;; *) cp "$TRACE" $w/trace;; esac
   for t in replay-judgments replay-trace; do
-    (cd $w && $PONYC -b $t "$OLDPWD/tools/$t" > ponyc-$t.log 2>&1) ||
-      { echo "couldn't build tools/$t"; tail -20 $w/ponyc-$t.log; exit 1; }
+    ./build/hoof -o $w/$t tools/$t > $w/build-$t.log 2>&1 ||
+      { echo "couldn't build tools/$t"; tail -20 $w/build-$t.log; exit 1; }
   done
   $w/replay-judgments spec/pony-0.78.2/pony-0.78.2.rules < $w/trace | tail -1 || rc=1
   $w/replay-trace < $w/trace | tail -1 || rc=1

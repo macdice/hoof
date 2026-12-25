@@ -1,15 +1,12 @@
 #!/bin/sh
-# Compile each program in tests/run with ponyc and with hoof, run both,
-# and compare: hoof's output must be ponyc's.  A test with an `input`
-# file gets it on stdin, through a pipe and as a regular file.  A test
-# ponyc can't run here keeps its expected output in `expected`.
+# Compile each program in tests/run with hoof, run it, and compare its
+# output with the test's `expected` (ponyc's: tools/refresh-expected
+# makes it with a reference compiler).  A test with an `input` file gets
+# it on stdin, through a pipe and as a regular file.
 # With TARGET=aarch64, hoof cross-compiles and qemu-aarch64 runs it.
 # Usage: ./run-tests [NAME...]
 cd "$(dirname "$0")"
 top=$(pwd)
-PONYC=${PONYC:-/tmp/ponyc-0782/build/release/ponyc}
-# Tests may use ponyc's standard packages (signals, time, collections).
-export PONYPATH=${PONYPATH:-/tmp/ponyc-0782/packages}
 pass=0; fail=0
 names=${*:-$(ls tests/run)}
 mkdir -p /tmp/hoof-tests
@@ -31,11 +28,9 @@ for name in $names; do
   mkdir -p $w
   # Flags for both compilers (ponyc 0.78.2's net needs an OpenSSL version).
   tflags=""; [ -f $d/flags ] && tflags=$(cat $d/flags)
-  if [ -f $d/expected ]; then
-    cp $d/expected $w/expected
-  elif [ ! -f $w/expected ] || [ $d/main.pony -nt $w/expected ] || { [ -f $d/flags ] && [ $d/flags -nt $w/expected ]; }; then
-    (cd $w && $PONYC $tflags -b ref "$OLDPWD/$d" >ponyc.log 2>&1 && feed timeout 20 ./ref > expected 2>&1) ||
-      { echo "FAIL $name (ponyc)"; fail=$((fail+1)); continue; }
+  if [ ! -f $d/expected ]; then
+    echo "FAIL $name (no expected output: tools/refresh-expected $name)"
+    fail=$((fail+1)); continue
   fi
   if ! ./build/hoof $flags $tflags -o $w/exe $d > $w/exe.log 2>&1; then
     echo "FAIL $name (hoof)"; sed 's/^/    /' $w/exe.log | head -10
@@ -48,8 +43,8 @@ for name in $names; do
     cmp -s $w/exe.out $w/exe.file ||
       { echo "(stdin a file)"; cat $w/exe.file; } >> $w/exe.out
   fi
-  if ! cmp -s $w/expected $w/exe.out; then
-    echo "FAIL $name (output differs)"; diff $w/expected $w/exe.out | head -10 | sed 's/^/    /'
+  if ! cmp -s $d/expected $w/exe.out; then
+    echo "FAIL $name (output differs)"; diff $d/expected $w/exe.out | head -10 | sed 's/^/    /'
     fail=$((fail+1))
   else
     echo "ok   $name"; pass=$((pass+1))

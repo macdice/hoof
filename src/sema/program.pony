@@ -159,9 +159,6 @@ class Entity
     else false
     end
 
-  fun ref is_abstract(): Bool =>
-    (kind == Tk.k_trait()) or (kind == Tk.k_interface())
-
   fun ref is_machine_word(): Bool =>
     """Numbers and Bool, kept as plain values rather than objects."""
     pkg.is_builtin and (kind == Tk.k_primitive()) and

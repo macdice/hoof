@@ -67,16 +67,9 @@ the same way (nothing is a series).
 
 ## Versions
 
-The rules follow ponyc's main branch (after 0.78.2): Shanks's
-tools/ponyc-cap-goals compiles ponyc's own capability functions and
-finds all 3,509 goals of ⊑, ⊓, ▷ and ⇝ agree.  Against the 0.78.0
-release, 50 differ (main refuses any ephemeral capability in ⊓, and
-reads ephemeral iso and trn fields through iso and trn as ephemeral).
-`tools/build-ponyc.sh [REF [DIR]]` builds a ponyc (a tag, or main) on
-apt.llvm.org's LLVM 23.  `tools/ponyc-truth` runs hoof on the
-type-checker tests of that ponyc's sources (extracted by
-tools/extract-ponyc-tests.py), with its own builtin package; their
-expectations are that ponyc's own verdicts (`tools/ponyc-truth`, which
-runs it through type checking: some tests stop at an earlier pass, such
-as refer, and expect less).  On ponyc main's 3,342 programs hoof
-accepts 90% of those ponyc accepts and rejects 73% of those it rejects (with the same message in 734).
+The rules are ponyc 0.78.2's (spec/pony-0.78.2, from Shanks, kept in
+step by tools/sync-spec).  tools/conformance runs hoof's checker over the
+shared conformance suite, ponyc's own type-checker tests among them,
+each with ponyc's verdict: hoof gives the same on 1,792 of 1,824
+programs.  `tools/build-ponyc.sh [REF [DIR]]` builds a ponyc (a tag, or
+main) on apt.llvm.org's LLVM 23, for a reference.

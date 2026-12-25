@@ -14,13 +14,13 @@ Pony source -> parse -> type and check -> lower -> hoof IR -> passes
     -> x86_64 or aarch64 assembly -> cc (as, ld, libc) -> executable
 ```
 
-It compiles ponyc 0.78.2's standard library and full-program tests (all
-604 that a program can run pass), and compiles itself.
+It compiles ponyc 0.78.2's standard library and full-program tests (327
+of the 328 pass; the other needs libponyc), and compiles itself.
 
 ## Using it
 
 ```
-./build.sh                              # build build/hoof with ponyc
+./build.sh                              # build build/hoof (see Building)
 build/hoof tests/run/actors && ./actors
 build/hoof --target aarch64 -o actors.arm tests/run/actors
 qemu-aarch64 -L /usr/aarch64-linux-gnu actors.arm
@@ -41,7 +41,9 @@ driver (`aarch64-linux-gnu-gcc`), or `CC`.  `-D` defines a name for
 `ifdef`, as ponyc's `--define` (ponyc's `net` needs `-D openssl_3.0.x`
 or another SSL version).  `--check` only checks.  `--builtin` takes
 another builtin package (ponyc's own; hoof's runtime files join it);
-packages are found on `--path` and `PONYPATH`, as ponyc finds them.
+packages are found on `--path` and `PONYPATH`, as ponyc finds them, and
+then in `packages/` (the standard library `tools/fetch-packages`
+fetches).
 `HOOF_THREADS` sets the number of workers, `HOOF_ASM=1` keeps the
 assembly beside the output.
 
@@ -106,9 +108,10 @@ same rules by `tools/rules2pony`, which hoof builds without its checker
 ## Tests
 
 ```
-./run-tests             # tests/run, each compiled by ponyc and by hoof;
-                        #   outputs must agree (TARGET=aarch64: under qemu)
-./run-checks            # tests/check: hoof's errors against ponyc's
+./run-tests             # tests/run, compiled by hoof and run: their output
+                        #   must be ponyc's, saved in each test's expected
+                        #   (TARGET=aarch64: under qemu)
+./run-checks            # tests/check: hoof's errors against ponyc's (saved)
 ./run-parse             # parse ponyc's standard library
 ./run-rules             # the rules against Shanks's goals and trace
 tools/full-programs exe # ponyc's full-program tests (exe1: one worker;
@@ -116,11 +119,36 @@ tools/full-programs exe # ponyc's full-program tests (exe1: one worker;
 tools/self-host         # hoof built by hoof, then the tests with it
 tools/conformance       # the checker against the shared conformance suite
                         #   (tools/conformance rules: build/rules-check)
-tools/bench             # benchmarks against ponyc
+tools/bench             # benchmarks against ponyc (PONYC)
+tools/refresh-expected  # tests/run's expected outputs, from a reference
+                        #   compiler (REF, default ponyc)
 ```
 
-The scripts expect ponyc 0.78.2's sources and build in `/tmp/ponyc-0782`:
-its compiler builds hoof, its packages (builtin included) are what hoof
-compiles against, and its full-program tests are what tools/full-programs
-runs.  hoof's own sources are checked by hoof against the same packages
+Only the reference outputs and the benchmarks need ponyc itself.
+tools/full-programs fetches ponyc 0.78.2's full-program tests (and the C
+headers their helpers include) from the same tarball as the packages.
+hoof's own sources are checked by hoof against the same packages
 (`hoof --check src`).
+
+## Building
+
+hoof needs a C compiler driver (`cc`: the assembler, linker and C
+library), the Pony standard library, and some Pony compiler to build it
+with the first time:
+
+```
+./build.sh                    # a hoof built before (build/hoof), else ponyc
+HOOF_BOOT=ponyc ./build.sh    # with ponyc 0.78.2
+HOOF_BOOT=/path/to/hoof ./build.sh
+```
+
+`HOOF_BOOT` is ponyc, or any command that takes hoof's arguments (`-o
+OUT PACKAGE`): another hoof, or an interpreter running hoof's sources
+(Shanks, schanks).  A hoof built by hoof builds the same hoof again,
+byte for byte (`STAGE3=1 tools/self-host` checks).  When a change breaks build/hoof itself, build it once
+with another compiler (`HOOF_BOOT=ponyc`).
+
+The standard library is ponyc 0.78.2's `packages/` (BSD 2-clause).
+`build.sh` runs `tools/fetch-packages`, which downloads the release's
+source tarball once, checks its SHA-256, and keeps the packages, with
+their licence, in `packages/`.

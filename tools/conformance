@@ -17,7 +17,7 @@ hoof's (strstr).
 
 FILTER is a regexp on the case's directory.  VERBOSE=1 lists the
 disagreements.  PONYC_SRC is ponyc 0.78.2's source, for its packages
-(default /tmp/ponyc-0782).
+(default: those tools/fetch-packages fetched).
 """
 import os, re, subprocess, sys, tempfile, shutil
 from collections import Counter
@@ -28,7 +28,8 @@ spec = os.path.join(top, 'spec', 'pony-0.78.2')
 mode = sys.argv[1] if len(sys.argv) > 1 else 'hoof'
 filt = re.compile(sys.argv[2]) if len(sys.argv) > 2 else None
 verbose = os.environ.get('VERBOSE')
-pkgs = os.path.join(os.environ.get('PONYC_SRC', '/tmp/ponyc-0782'), 'packages')
+pkgs = os.path.join(os.environ['PONYC_SRC'], 'packages') if 'PONYC_SRC' in os.environ \
+    else os.path.join(top, 'packages')
 small = os.path.join(spec, 'conformance', 'small')
 
 def sexps(path):

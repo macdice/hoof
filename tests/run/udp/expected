@@ -1,0 +1,6 @@
+server listening
+client listening
+echo: datagram 1
+echo: datagram 2
+echo: datagram 3
+client closed

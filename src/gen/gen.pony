@@ -2385,13 +2385,6 @@ class Gen
     else 7
     end
 
-  fun _trace_mode(cap: U8): String =>
-    match cap
-    | Cap.cval() => "1"
-    | Cap.ctag() => "2"
-    else "0"
-    end
-
   fun ref has_trace(info: TypeInfo): Bool =>
     for (f, ft) in info.fields.values() do
       if needs_trace(ft) or is_pointer_type(ft) then return true end

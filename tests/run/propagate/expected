@@ -1,0 +1,5 @@
+'123' -> 246
+'4x5' -> error
+'' -> error
+'99' -> 198
+second call failed

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Write each test's expected output (tests/run/NAME/expected) by
+# compiling it with a reference compiler and running it: REF, default
+# ponyc 0.78.2 from PATH.  With the test's `flags` and `input`, as
+# run-tests uses them.  Usage: tools/refresh-expected [NAME...]
+cd "$(dirname "$0")/.."
+REF=${REF:-ponyc}
+names=${*:-$(ls tests/run)}
+w=/tmp/hoof-refresh; mkdir -p $w
+for name in $names; do
+  d=tests/run/$name
+  tflags=""; [ -f $d/flags ] && tflags=$(cat $d/flags)
+  if ! (cd $w && $REF $tflags -b ref "$OLDPWD/$d" > ref.log 2>&1); then
+    echo "FAIL $name ($REF)"; tail -5 $w/ref.log; continue
+  fi
+  if [ -f $d/input ]; then cat $d/input | timeout 20 $w/ref > $d/expected 2>&1
+  else timeout 20 $w/ref < /dev/null > $d/expected 2>&1; fi
+  echo "wrote $d/expected"
+done

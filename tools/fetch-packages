@@ -1,0 +1,52 @@
+#!/bin/sh
+# Fetch the Pony standard library that hoof compiles against: ponyc
+# 0.78.2's packages/ (BSD 2-clause: its LICENSE comes with them), from
+# the release's source tarball, checked against its SHA-256, into
+# packages/ at the top.  Does nothing if they are there already.  hoof
+# looks there after --path and PONYPATH, which can name others instead.
+#
+# `tools/fetch-packages tests` also extracts ponyc's full-program tests
+# and the C headers their helpers include, into build/ponyc-0.78.2
+# (for tools/full-programs).  The tarball is kept in build/.
+set -e
+cd "$(dirname "$0")/.."
+version=0.78.2
+sha=275a4f7e6281ee866fb72d8599b68a817ceb9be44271e6fad6306cf3b06e1a29
+url=https://github.com/ponylang/ponyc/archive/refs/tags/$version.tar.gz
+tarball=build/ponyc-$version.tar.gz
+have_packages() { [ -f packages/.version ] && [ "$(cat packages/.version)" = $version ]; }
+have_tests() { [ -d build/ponyc-$version/test/full-program-tests ]; }
+if have_packages && { [ "$1" != tests ] || have_tests; }; then exit 0; fi
+
+sha_of() {
+  if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -d' ' -f1
+  else sha256 -q "$1"                                           # FreeBSD
+  fi
+}
+mkdir -p build
+if [ ! -f $tarball ] || [ "$(sha_of $tarball)" != $sha ]; then
+  echo "fetching ponyc $version's source from $url"
+  if command -v curl > /dev/null; then curl -fsSL -o $tarball.part "$url"
+  elif command -v wget > /dev/null; then wget -q -O $tarball.part "$url"
+  else fetch -q -o $tarball.part "$url"                         # FreeBSD
+  fi
+  if [ "$(sha_of $tarball.part)" != $sha ]; then
+    echo "fetch-packages: the tarball's SHA-256 isn't $sha" >&2
+    rm -f $tarball.part; exit 1
+  fi
+  mv $tarball.part $tarball
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if ! have_packages; then
+  tar -xzf $tarball -C "$tmp" ponyc-$version/packages ponyc-$version/LICENSE
+  cp "$tmp/ponyc-$version/LICENSE" "$tmp/ponyc-$version/packages/LICENSE"
+  echo $version > "$tmp/ponyc-$version/packages/.version"
+  rm -rf packages
+  mv "$tmp/ponyc-$version/packages" packages
+fi
+if [ "$1" = tests ] && ! have_tests; then
+  tar -xzf $tarball -C build ponyc-$version/test/full-program-tests \
+    ponyc-$version/src/common ponyc-$version/src/libponyrt ponyc-$version/LICENSE
+fi

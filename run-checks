@@ -1,16 +1,16 @@
 #!/bin/sh
 # For each program in tests/check, ponyc's first error message (saved
-# in expected, from ponyc 0.78) must begin one of hoof's messages, which
-# give lines but not columns.  Then hoof --check
-# must find no errors in the valid programs of tests/run.
+# in expected; for a new test, REF makes it: ponyc 0.78.2 from PATH)
+# must begin one of hoof's messages, which give lines but not columns.
+# Then hoof --check must find no errors in the valid programs of
+# tests/run.
 cd "$(dirname "$0")"
-export PONYPATH=${PONYPATH:-/tmp/ponyc-0782/packages}
-PONYC=${PONYC:-/tmp/ponyc-0782/build/release/ponyc}
+REF=${REF:-ponyc}
 pass=0; fail=0
 for d in tests/check/*/; do
   name=$(basename $d)
   if [ ! -f $d/expected ]; then
-    (cd $d && $PONYC --pass=verify . 2>&1 | grep -A1 "^Error" |
+    (cd $d && $REF --pass=verify . 2>&1 | grep -A1 "^Error" |
       grep -v "^Error\|^--" | sed "s|$(pwd)/||" > expected)
   fi
   got=$(cd $d && ../../../build/hoof --check . 2>&1)

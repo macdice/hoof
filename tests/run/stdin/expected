@@ -1,0 +1,9 @@
+line 50: abcdefghij
+line 100: abcdefghijabcdefghij
+line 150: abcdefghijabcdefghijabcdefghij
+line 200: abcdefghijabcdefghijabcdefghijabcdefghij
+line 250: abcdefghijabcdefghijabcdefghijabcdefghijabcdefghij
+line 300: abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij
+lines: 300
+bytes: 12222
+chunks > 1: true

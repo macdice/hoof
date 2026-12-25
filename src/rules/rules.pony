@@ -623,13 +623,6 @@ class RuleBook
     end
     t_v
 
-  fun ref call_judgment(name: String, a: Array[SExp] val): SExp ? =>
-    """A judgment used as a function: its outputs, t, or nil."""
-    match ask(name, a)?
-    | let outs: Array[SExp] val => if outs.size() == 0 then t_v else V.list(outs) end
-    else nil_v
-    end
-
   fun is_word(op: String): Bool =>
     """A word of the vocabulary that isn't a special form (vocab does them)."""
     match op

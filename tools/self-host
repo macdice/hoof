@@ -1,10 +1,11 @@
 #!/bin/sh
-# tools/self-host: build hoof with hoof (stage 2, from build/hoof, which
-# ponyc built), optionally again with that (stage 3), and compile the
-# run tests with the result.  Uses ponyc 0.78.2's packages.
+# tools/self-host: build hoof with build/hoof (stage 2), optionally
+# again with that (stage 3, which should be byte-for-byte the same), and
+# compile the run tests with the result.  Uses the packages tools/fetch-packages
+# fetched (PONYC_PKGS for others).
 set -e
 cd "$(dirname "$0")/.."
-pkgs=${PONYC_PKGS:-/tmp/ponyc-0782/packages}
+pkgs=${PONYC_PKGS:-$(pwd)/packages}
 export PONYPATH=$pkgs
 w=/tmp/hoof-self; mkdir -p $w
 echo "stage 2 (hoof built by hoof)"
@@ -16,13 +17,14 @@ if [ -n "$STAGE3" ]; then
   echo "stage 3 (hoof built by stage 2)"
   build/hoof2 --emit exe --builtin $pkgs/builtin -o build/hoof3 src
   use=build/hoof3
+  if cmp -s build/hoof2 build/hoof3; then echo "stage 3 is stage 2, byte for byte"
+  else echo "FAIL stage 3 differs from stage 2"; fi
 fi
 for t in tests/run/*/; do
   n=$(basename $t)
   tflags=""; [ -f $t/flags ] && tflags=$(cat $t/flags)
   $use --emit exe --builtin $pkgs/builtin $tflags -o $w/$n $t > $w/$n.log 2>&1 || { echo "FAIL $n (compile)"; continue; }
   if [ -f $t/input ]; then timeout 20 $w/$n < $t/input > $w/$n.out 2>&1; else timeout 20 $w/$n < /dev/null > $w/$n.out 2>&1; fi
-  exp=$t/expected; [ -f $exp ] || exp=/tmp/hoof-tests/$n/expected
-  if [ -f $exp ] && ! cmp -s $exp $w/$n.out; then echo "FAIL $n (output differs)"; continue; fi
+  if ! cmp -s $t/expected $w/$n.out; then echo "FAIL $n (output differs)"; continue; fi
   echo "ok   $n (compiled by $use)"
 done
