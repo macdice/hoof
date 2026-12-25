@@ -31,6 +31,11 @@ verbose = os.environ.get('VERBOSE')
 pkgs = os.path.join(os.environ['PONYC_SRC'], 'packages') if 'PONYC_SRC' in os.environ \
     else os.path.join(top, 'packages')
 small = os.path.join(spec, 'conformance', 'small')
+if mode == 'rules':
+    # Built afresh, so it reads the rules as this hoof does.
+    subprocess.run([os.path.join(top, 'build', 'hoof'), '-o',
+                    os.path.join(top, 'build', 'rules-check'),
+                    os.path.join(top, 'tools', 'rules-check')], check=True)
 
 def sexps(path):
     """The forms of a file in the shared s-expression subset."""

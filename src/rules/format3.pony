@@ -24,7 +24,7 @@ primitive Format3
   fun apply(forms0: Array[SExp] val): Array[SExp] val ? =>
     if version(forms0) < 3 then return forms0 end
     // Format 4 abbreviates format 3: written out first.
-    let forms = Format4.down(forms0)?
+    let forms = Format4.down(name_first(forms0)?)?
     let ops = Set[String]
     for f in forms.values() do
       match f
@@ -155,9 +155,59 @@ primitive Format3
     SList(recover val [as SExp: SSym("rule"); name; ps; cs] end, None, r.line)
 
   fun _is_line(s: String): Bool =>
+    """─ (U+2500) alone, or three or more hyphens."""
     if s.size() == 0 then return false end
+    if s.at("---") then
+      for c in s.values() do if c != '-' then return false end end
+      return true
+    end
     for r in s.runes() do if r != 0x2500 then return false end end
     true
+
+  fun name_first(forms: Array[SExp] val): Array[SExp] val ? =>
+    """
+    Each rule written as Redex writes one, the name after the line,
+    `(rule P... ─── NAME C)` and the axiom `(rule ─── NAME C)`, in the
+    older form with the name first, `(rule NAME P... ─── C)` and
+    `(rule NAME C)`, which the two may be mixed with.  A rule is of the
+    newer form when the element after `rule` is a line or a list.
+    """
+    let out = recover trn Array[SExp] end
+    for f in forms.values() do
+      match f
+      | let l: SList if _is_judgment(l) =>
+        let items = recover trn Array[SExp] end
+        for x in l.items.values() do
+          items.push(match x
+            | let r: SList if r.head_is("rule") => _name_first_rule(r)?
+            else x
+            end)
+        end
+        out.push(SList(consume items, l.tail, l.line))
+      else out.push(f)
+      end
+    end
+    consume out
+
+  fun _name_first_rule(r: SList): SExp ? =>
+    let newer = match r(1)?
+      | let s: SSym => _is_line(s.name)
+      else true
+      end
+    if not newer then return r end
+    // The line, the name after it and the conclusion are the last three.
+    let n = r.size()
+    if (n < 4) or (match r(n - 3)? | let s: SSym => not _is_line(s.name) else true end) then
+      error
+    end
+    let parts = recover trn Array[SExp] end
+    parts.push(SSym("rule"))
+    parts.push(r(n - 2)?)
+    var i: USize = 1
+    while i < (n - 3) do parts.push(r(i)?); i = i + 1 end
+    if n > 4 then parts.push(SSym("───")) end
+    parts.push(r(n - 1)?)
+    SList(consume parts, None, r.line)
 
   fun _calls(x: SExp, ops: Set[String] box, used: Set[String]) =>
     match x

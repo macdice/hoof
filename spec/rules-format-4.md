@@ -4,13 +4,13 @@ A `.rules` file, such as `pony-0.78.2.rules`, holds the judgments and
 rules of Pony's type and capability checking, as one release of ponyc
 implements them.  Shanks's checker (`shanks-check.el`) is compiled from
 it by `shanks-rules-include` (`shanks-rules.el`), which supplies the
-operations it names.  Other checker implementations, such as schanks
-and hoof, read it too, supplying their own.  The `.goals` file beside it holds
+operations it names.  Other checker implementations, such as Schanks
+and Hoof, read it too, supplying their own.  The `.goals` file beside it holds
 Shanks's answers to every goal of the judgments that need no
 operations, for such a reader to check itself against.
 
 This document describes version 4, the version a file names with
-`(format 4)`.  It is a draft: schanks's `tools/format4` writes a
+`(format 4)`.  It is a draft: Schanks's `tools/format4` writes a
 version 4 file from a version 3 one, and back.
 
 ## Changes from version 3
@@ -283,11 +283,19 @@ in printf.  It means nothing to a checker.
 
 ## Rules
 
-RULE is `(rule NAME [PREMISE... ───] (J ARG...))`, written as an
-inference rule: its premises, a line, and its conclusion, the last
-element.  The line is a symbol made of `─` (U+2500) alone; a rule with
-premises must have exactly one, just before the conclusion, and an
-axiom, a rule with none, has no line.
+RULE is `(rule [PREMISE...] ─── NAME (J ARG...))`, written as an
+inference rule: its premises, a line with the rule's name after it, as
+Redex writes one, and its conclusion, the last element.  The line is a
+symbol made of `─` (U+2500) alone, or of three or more hyphens
+(`---`); a rule has exactly one, and an axiom, a rule with no premises,
+has just the line and its name before its conclusion:
+`(rule ─── NAME (J ARG...))`.
+
+The older form, with the name first, means the same and may be mixed
+with this one: `(rule NAME PREMISE... ─── (J ARG...))`, and
+`(rule NAME (J ARG...))` for an axiom, with no line.  A reader tells
+them apart by the element after `rule`: a line or a list is the newer
+form, any other symbol the older.
 
 To use a judgment, try its rules in order; the first whose conclusion
 matches the goal and whose premises all hold gives the result.  In the
@@ -356,9 +364,9 @@ Comments (`;` to the end of the line) are for people: they say why a
 rule is as it is.  Shanks's typeset page of the rules
 (`doc/rules.html`) is made from the DOCs.
 
-A comment `; XXX no coverage` at the end of a rule's first line marks
-a rule that none of ponyc's own unit-test programs applies (schanks's
-`tools/mark-coverage` puts them there); it means nothing to a checker.
+The rules that none of ponyc's own unit-test programs applies are
+listed in a file of their own, `pony-VERSION.coverage`, not marked in
+the rules file.
 
 ## Γ, the context
 

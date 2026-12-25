@@ -7,7 +7,7 @@ needs a plan.
 ## Type checker
 
 - **The rest of the conformance suite.**  `hoof --check` gives ponyc's
-  result on 1,792 of the shared suite's 1,824 programs (Shanks: 1,812).
+  result on 1,794 of the shared suite's 1,824 programs (Shanks: 1,820).
   Most of the 32 left are the grammar's parser-path programs, whose
   first error is the syntax pass's or the parser's in ponyc's order
   (Shanks now has the syntax pass as rules: spec/pony-0.78.2's

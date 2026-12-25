@@ -1,7 +1,7 @@
 #!/bin/sh
 # tools/sync-spec [SHANKS]: copy the shared specification of Pony 0.78.2
 # (spec/pony-0.78.2: the rules, goals, grammar, trace, messages,
-# platforms, packages and the conformance suite), which Shanks, schanks
+# platforms, packages and the conformance suite; spec/*.md: the formats), which Shanks, schanks
 # and hoof each keep an identical copy of, from Shanks
 # (https://github.com/macdice/shanks), noting the commit in spec/SOURCE;
 # then regenerate src/sema/cap_rules.pony.  SHANKS is a checkout
@@ -15,6 +15,8 @@ if [ -z "$src" ]; then
 fi
 rm -rf spec/pony-0.78.2
 cp -r "$src"/spec/pony-0.78.2 spec/
+# The formats, and what is common to every release.
+cp "$src"/spec/*.md spec/
 commit=$(git -C "$src" rev-parse HEAD)
 printf 'https://github.com/macdice/shanks %s\n' "$commit" > spec/SOURCE
 echo "spec from Shanks $commit"

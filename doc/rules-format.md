@@ -8,7 +8,7 @@ grammar, trace, messages, platforms, packages and the conformance
 suite).  `tools/sync-spec [SHANKS-CHECKOUT]` copies it (cloning Shanks
 if no checkout is given), notes the commit in spec/SOURCE and
 regenerates cap_rules.pony; `./run-rules` and `tools/conformance` then
-check it.  The format is specified in spec/pony-0.78.2/rules-format-4.md;
+check it.  The format is specified in spec/rules-format-4.md;
 this note only says how hoof uses it.
 
 ## Pieces
@@ -70,6 +70,6 @@ the same way (nothing is a series).
 The rules are ponyc 0.78.2's (spec/pony-0.78.2, from Shanks, kept in
 step by tools/sync-spec).  tools/conformance runs hoof's checker over the
 shared conformance suite, ponyc's own type-checker tests among them,
-each with ponyc's verdict: hoof gives the same on 1,792 of 1,824
+each with ponyc's verdict: hoof gives the same on 1,794 of 1,824
 programs.  `tools/build-ponyc.sh [REF [DIR]]` builds a ponyc (a tag, or
 main) on apt.llvm.org's LLVM 23, for a reference.
