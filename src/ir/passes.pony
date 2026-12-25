@@ -40,6 +40,7 @@ primitive Passes
         for e in Verifier(m).values() do errs.push("after " + p + ": " + e) end
       end
     end
+    if optimise then UnusedFuncs(m) end
     errs
 
   fun per_function(f: Func) =>
@@ -97,6 +98,53 @@ primitive UnreachableBlocks
       end
     end
 
+primitive UnusedFuncs
+  """
+  Remove functions nothing refers to any more: once inlining has put a
+  function's body everywhere it was called (the runtime's accessors of
+  its records), its own copy is dead.  Kept: what is exported, and what
+  a kept function calls or names, or a global names (descriptors and
+  vtables).
+  """
+  fun apply(m: IrModule) =>
+    let byname = Map[String, Func]
+    for f in m.funcs.values() do byname(f.name) = f end
+    let keep = Set[String]
+    let work = Array[String]
+    for f in m.funcs.values() do if f.export then _named(f.name, byname, keep, work) end end
+    for g in m.globals.values() do
+      for (_, v) in g.items.values() do _named(v, byname, keep, work) end
+    end
+    while work.size() > 0 do
+      try
+        let f = byname(work.pop()?)?
+        for b in f.blocks.values() do
+          for i in b.instrs.values() do
+            if i.op == "call" then _named(i.aux, byname, keep, work) end
+            for a in i.args.values() do
+              if a.is_const() and a.text.at("@") then _named(a.text, byname, keep, work) end
+            end
+          end
+        end
+      end
+    end
+    if keep.size() == m.funcs.size() then return end
+    let fs = Array[Func]
+    for f in m.funcs.values() do if keep.contains(f.name) then fs.push(f) end end
+    m.funcs.clear()
+    for f in fs.values() do m.funcs.push(f) end
+
+  fun _named(n: String, byname: Map[String, Func] box, keep: Set[String],
+    work: Array[String])
+  =>
+    // `@name` names a function; a name can begin with @ itself (a bare
+    // lambda's type, @{...}).
+    let k: String = if byname.contains(n) or not n.at("@") then n else n.substring(1) end
+    if byname.contains(k) and not keep.contains(k) then
+      keep.set(k)
+      work.push(k)
+    end
+
 class PassSteps
   """
   The pipeline a few functions at a time (Passes.run's, then the x86
@@ -125,6 +173,7 @@ class PassSteps
       if _at >= m.funcs.size() then
         _phase = _phase + 1
         _at = 0
+        if _phase == 3 then UnusedFuncs(m) end
         if (_phase == 1) and Passes.no_inline() then _phase = 3 end
         if _phase == 1 then _inline = InlineState(m) end
         continue
