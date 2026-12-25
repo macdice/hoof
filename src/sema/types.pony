@@ -51,8 +51,6 @@ primitive Cap
     else ""
     end
 
-  fun is_set(c: U8): Bool => (c >= read()) and (c <= any())
-
   fun seen(c: U8, eph: U8): U8 =>
     """What a capability is once aliased (iso! is tag, trn! is box)."""
     if eph == Eph.aliased() then
@@ -274,6 +272,27 @@ primitive Types
       else t
       end
     else t
+    end
+
+  fun through_val(t: Type): (Type | None) =>
+    """
+    A viewpoint on a type that is val throughout (a val nominal, or a
+    union, tuple or intersection of them): that type, as anything sees
+    it.  Otherwise None.
+    """
+    match t
+    | let a: TArrow => if all_val(a.right) then lit(a.right) else None end
+    else None
+    end
+
+  fun all_val(t: Type): Bool =>
+    match lit(t)
+    | let n: TNominal => n.cap == Cap.cval()
+    | let u: TUnion => for m in u.types.values() do if not all_val(m) then return false end end; true
+    | let tu: TTuple => for m in tu.elems.values() do if not all_val(m) then return false end end; true
+    | let i: TIsect => for m in i.types.values() do if not all_val(m) then return false end end; true
+    | let a: TArrow => all_val(a.right)
+    else false
     end
 
   fun cap_of(t: Type): U8 =>

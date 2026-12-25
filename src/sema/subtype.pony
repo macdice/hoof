@@ -12,6 +12,9 @@ primitive Subtype
     | (let x: TAlias, let y: TAlias) if (x.ent is y.ent) and (x.key() == y.key()) =>
       return true
     end
+    // X->T is T when T is val throughout (ponyc's X->val is val).
+    match Types.through_val(a) | let a': Type => return is_sub(prog, a', b, caps) end
+    match Types.through_val(b) | let b': Type => return is_sub(prog, a, b', caps) end
     // A \nosupertype\ type is a subtype of nothing but itself.
     match (Types.lit(a), Types.lit(b))
     | (let x: TNominal, let y: TNominal)

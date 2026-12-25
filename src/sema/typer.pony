@@ -218,6 +218,16 @@ class Typer
     if checking and not abstract_params then _constraints(n, t) end
     _adapt_this(t)
 
+  fun ref resolve_arg(n: Node): Type =>
+    """
+    A type argument written in the body: `this->T` stays, as it does
+    inside any type, so `Array[this->A!](n)` in a box method makes the
+    same Array[A] whatever the receiver (as ponyc reifies it).
+    """
+    let t = resolve_sig(n)
+    if checking and not abstract_params then _constraints(n, t) end
+    t
+
   fun ref _constraints(at: Node, t: Type) =>
     """
     Each type argument of a nominal type must meet its parameter's
@@ -1074,7 +1084,7 @@ class Typer
       if not is_type then _pretyped(recv) = rt end
       let targs = Array[Type]
       match tas
-      | let tn: Node => for a in tn.children.values() do targs.push(resolve(a)) end
+      | let tn: Node => for a in tn.children.values() do targs.push(resolve_arg(a)) end
       end
       (let m, let sig_self) = match _find_method(n, _see_through(default_lit(rt)), name)
         | (let m': Method, let s': TNominal) => (m', s')
@@ -2116,7 +2126,7 @@ class Typer
     try
       let recv = n(0)?
       let args = Array[Type]
-      for a in n(1)?.children.values() do args.push(resolve(a)) end
+      for a in n(1)?.children.values() do args.push(resolve_arg(a)) end
       // `pkg.Foo[A]`: a type of another package.
       let found = if recv.id == Tk.reference() then
           prog.lookup_type(_scope.modl, recv.text)
@@ -2364,7 +2374,7 @@ class Typer
       | Tk.qualify() =>
         let inner = f(0)?
         let targs = Array[Type]
-        for a in f(1)?.children.values() do targs.push(resolve(a)) end
+        for a in f(1)?.children.values() do targs.push(resolve_arg(a)) end
         if inner.id == Tk.dot() then
           let rt0 = _recv_expr(inner(0)?)
           // `pkg.Foo[T](args)`: another package's generic type, called.
@@ -2632,13 +2642,45 @@ class Typer
         _check_receiver(n, recv_ty, m, ctor)
       end
     end
-    // The result is seen through the receiver (for `fun box` and the like).
+    // The result is seen through the receiver (for `fun box` and the
+    // like), wherever it says this-> (in a tuple too: a map's this->V
+    // with V (USize, USize)).
     if m.kind == Tk.k_new() then r
     else
       match r
       | let a: TArrow => _view(recv_ty, a)
-      else r
+      else _view_this(recv_ty, r)
       end
+    end
+
+  fun ref _view_this(origin: Type, t: Type): Type =>
+    """Each this->X in t, type arguments included, seen through origin."""
+    match t
+    | let a: TArrow =>
+      match a.left | let _: TThis => _view(origin, a) else t end
+    | let n: TNominal =>
+      if n.args.size() == 0 then return t end
+      let as' = Array[Type]
+      var changed = false
+      for x in n.args.values() do
+        let x' = _view_this(origin, x)
+        if x' isnt x then changed = true end
+        as'.push(x')
+      end
+      if changed then TNominal(n.ent, as', n.cap, n.eph) else t end
+    | let u: TUnion =>
+      let ts = Array[Type]
+      for m in u.types.values() do ts.push(_view_this(origin, m)) end
+      TUnion(ts)
+    | let tu: TTuple =>
+      let ts = Array[Type]
+      for m in tu.elems.values() do ts.push(_view_this(origin, m)) end
+      TTuple(ts)
+    | let i: TIsect =>
+      let ts = Array[Type]
+      for m in i.types.values() do ts.push(_view_this(origin, m)) end
+      TIsect(ts)
+    else t
     end
 
   fun ref _check_receiver(n: Node, recv_ty: Type, m: Method, ctor: Bool) =>
@@ -2694,6 +2736,9 @@ class Typer
       _err(n, "couldn't find '" + name + "' in " + Types.string(t))
     | let tu: TTuple =>
       _err(n, "can't call '" + name + "' on a tuple")
+    | let a: TArrow =>
+      // Seen through a viewpoint (this->USize val): the type's methods.
+      _find_method(n, Types.lit(a.right), name)
     | let _: TError => None
     else
       _err(n, "can't call '" + name + "' on " + Types.string(t))
@@ -3649,19 +3694,47 @@ class Typer
     end
     TError
 
-  fun _has_break(n: Node): Bool =>
-    if n.id == Tk.k_break() then return true end
-    for ch in n.children.values() do if _has_break(ch) then return true end end
-    false
-
   fun ref _else_want(a: Type, want: (Type | None)): (Type | None) =>
     """
     With nothing wanted, an else branch's literals take the then branch's
     number type, as the branches' types unify (`250 + 10` too).
     """
-    match want | let w: Type => return w end
+    match want
+    | let w: Type if not _unknown(w) => w
+    else _number_shape(a)
+    end
+
+  fun _unknown(w: Type): Bool =>
+    """
+    Wanting nothing known: a destructuring let with no types gives a tuple
+    of unknowns.
+    """
+    match w
+    | let _: TError => true
+    | let tu: TTuple =>
+      for e in tu.elems.values() do if not _unknown(e) then return false end end
+      true
+    else false
+    end
+
+  fun ref _number_shape(a: Type): (Type | None) =>
+    """
+    A then branch's number type, through a viewpoint (this->USize val) and
+    into a tuple ((0, 0) against a map's (USize, USize)).
+    """
     match Types.lit(a)
     | let n: TNominal if n.ent.is_machine_word() and (n.ent.name != "Bool") => n
+    | let ar: TArrow => _number_shape(ar.right)
+    | let tu: TTuple =>
+      let es = Array[Type]
+      var any = false
+      for e in tu.elems.values() do
+        match _number_shape(e)
+        | let n: Type => es.push(n); any = true
+        else es.push(e)
+        end
+      end
+      if any then TTuple(es) else None end
     else None
     end
 
@@ -4428,7 +4501,7 @@ class Typer
       // and what it does to the locals doesn't flow on.
       let no_points = points.size() == 0
       if no_points then _dead = _dead + 1 end
-      let e = if n(1)?.is_none() then none_type() else _expr(n(1)?, want) end
+      let e = if n(1)?.is_none() then none_type() else _expr(n(1)?, _else_want(b, want)) end
       if no_points then _dead = _dead - 1 end
       if unreached then _no_raise = _no_raise - 1 end
       if no_points then
