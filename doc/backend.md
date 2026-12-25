@@ -413,3 +413,9 @@ exits, which wall-clock time counted against it):
   too) at once.  maps 1.95 s to 1.05 s (ponyc 0.53 s; the rest is
   collecting inside the one behaviour, which ponyc 0.78.2 doesn't do,
   for 136 MB at most against its 434 MB).
+- **Functions nothing refers to are dropped** after the passes
+  (UnusedFuncs, src/ir/passes.pony): kept are what is exported, and what
+  a kept function calls or names, or a global (a descriptor, a vtable)
+  names.  A function inlined everywhere, as the runtime's accessors and
+  many small methods are, had its own copy emitted all the same:
+  tests/run/tcpbulk's assembly was 245,000 lines, now 145,000.

@@ -666,3 +666,21 @@ delivery and still sends the notification), and receiving costs the
 kernel's one copy either way.  Under net, with sends and receives as
 net makes them, it was no faster either.  So it went: 1,000 lines and a
 second mode to test.  What it would take to win is in doc/todo.md.
+
+Then (December 2026, readability): the runtime's records have names.
+Every structure it reads and writes through raw memory is a primitive
+of accessors, one per field, its offset and width written once beside
+what the field is: an event `_Event`, a worker's context `_Ctx`, an
+actor's header `_Actor`, the scheduler's block `_SchedBlock`, a run
+queue `_RunQueue`, a message `_Msg`, the runtime's state `_State`, a
+heap chunk `_Chunk` and an actor's heap `_HeapRec`, the GC's `_Obj`,
+`_ARef`, `_GcState` and `_MapHdr`, a type's descriptor `_Desc`, the
+options `_Opts`, the cycle detector's `_CycleEntry`, and the C library's
+`_Stat`, `_Termios`, `_Tm`, `_Kevent` and `_SigInfo` (with their
+offsets by OS and architecture).  So `_Hoof.load64(ev + 16)` is
+`_Event.fd(ev)`; a field used atomically or passed by address has an
+`_at` accessor (`_Actor.pending_at(a)`).  The accessors are inlined to
+the same single load or store, and the copies nothing calls any more are
+dropped (doc/backend.md).  `struct stat`'s mode, links, owner and group
+were read at x86_64's offsets on aarch64 Linux too: FileInfo said a
+regular file wasn't one there; `_Stat` has aarch64's.

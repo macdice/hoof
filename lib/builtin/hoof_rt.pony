@@ -11,15 +11,101 @@ heap (hoof_heap.pony) and its collection (hoof_gc.pony), the event
 layer (hoof_asio.pony), sockets (hoof_net.pony),
 processes, files and options.
 
-The runtime's state lives in a block hoof reserves (`_Hoof.state()`):
-     0  heap: next free byte        8  heap: end of the current chunk
-    16  run queue: first actor     24  run queue: last actor
-    32  exit code                  40  a newline, for printing
-    48  the event layer (to 4096; hoof_asio.pony has the details)
-    64  scratch for formatting numbers
-  4008  the terminal's settings before raw mode (hoof_term.pony)
-  4016  zeroed statistics (pony_actor_stats)
+The runtime's state lives in a block hoof reserves: _State, below.
 """
+
+primitive _State
+  """
+  The runtime's state, in the block hoof reserves (`_Hoof.state()`).
+  Most of it is the event layer's (48 to 4096), much of that scratch
+  space for system calls made under the I/O lock.
+  """
+  // 0: the bump allocator: its next free byte
+  fun bump_next(st: USize): USize => _Hoof.load64(st)
+  fun set_bump_next(st: USize, v: USize) => _Hoof.store64(st, v)
+  // 8: the end of its chunk
+  fun bump_end(st: USize): USize => _Hoof.load64(st + 8)
+  fun set_bump_end(st: USize, v: USize) => _Hoof.store64(st + 8, v)
+  // 32: the exit code
+  fun exit_code(st: USize): U32 => _Hoof.load32(st + 32)
+  fun set_exit_code(st: USize, v: U32) => _Hoof.store32(st + 32, v)
+  // 52: the event layer set up?
+  fun asio_ready(st: USize): U32 => _Hoof.load32(st + 52)
+  fun set_asio_ready(st: USize, v: U32) => _Hoof.store32(st + 52, v)
+  // 128: events that keep the program alive
+  fun live_events(st: USize): USize => _Hoof.load64(st + 128)
+  fun set_live_events(st: USize, v: USize) => _Hoof.store64(st + 128, v)
+  fun live_events_at(st: USize): USize => st + 128
+  // 136: the epoll or kqueue descriptor
+  fun poll_fd(st: USize): USize => _Hoof.load64(st + 136)
+  fun set_poll_fd(st: USize, v: USize) => _Hoof.store64(st + 136, v)
+  // 232: the environment
+  fun envp(st: USize): USize => _Hoof.load64(st + 232)
+  fun set_envp(st: USize, v: USize) => _Hoof.store64(st + 232, v)
+  // 400: the scheduler's block (_SchedBlock)
+  fun sched(st: USize): USize => _Hoof.load64(st + 400)
+  fun set_sched(st: USize, v: USize) => _Hoof.store64(st + 400, v)
+  // 416: the options' block (hoof_options.pony)
+  fun options(st: USize): USize => _Hoof.load64(st + 416)
+  fun set_options(st: USize, v: USize) => _Hoof.store64(st + 416, v)
+  // 3920: events subscribed, live or not
+  fun events(st: USize): USize => _Hoof.load64(st + 3920)
+  fun set_events(st: USize, v: USize) => _Hoof.store64(st + 3920, v)
+  fun events_at(st: USize): USize => st + 3920
+  // 3928: the trace log's descriptor plus one (0: not open)
+  fun trace_fd(st: USize): USize => _Hoof.load64(st + 3928)
+  fun set_trace_fd(st: USize, v: USize) => _Hoof.store64(st + 3928, v)
+  // 3952: a worker in epoll_wait or kevent without the lock?
+  fun waiting(st: USize): U32 => _Hoof.load32(st + 3952)
+  fun set_waiting(st: USize, v: U32) => _Hoof.store32(st + 3952, v)
+  // 3960: events to tell they're disposable when its batch is done
+  fun to_dispose(st: USize): USize => _Hoof.load64(st + 3960)
+  fun set_to_dispose(st: USize, v: USize) => _Hoof.store64(st + 3960, v)
+  // 4000: the page map's root (_PageMap)
+  fun page_map(st: USize): USize => _Hoof.load64(st + 4000)
+  fun set_page_map(st: USize, v: USize) => _Hoof.store64(st + 4000, v)
+  // 4008: the terminal's settings before raw mode (hoof_term.pony)
+  fun term_saved(st: USize): USize => _Hoof.load64(st + 4008)
+  fun set_term_saved(st: USize, v: USize) => _Hoof.store64(st + 4008, v)
+  // 4016: statistics for pony_actor_stats (256 bytes, made when first asked)
+  fun stats(st: USize): USize => _Hoof.load64(st + 4016)
+  fun set_stats(st: USize, v: USize) => _Hoof.store64(st + 4016, v)
+  // 40: a newline, for printing
+  fun newline_at(st: USize): USize => st + 40
+  // 384: a timespec, for kevent's timeout
+  fun kq_timeout_at(st: USize): USize => st + 384
+  // 392: the word 1, written to a signal's eventfd
+  fun one_at(st: USize): USize => st + 392
+  // 512: the signals' eventfds (8 bytes each, by number)
+  fun signal_fds_at(st: USize): USize => st + 512
+  // 1024: fstat's buffer, or an eventfd's count (256 bytes)
+  fun fstat_buf_at(st: USize): USize => st + 1024
+  // 1536: events from epoll_wait or kevent (2048 bytes)
+  fun events_buf_at(st: USize): USize => st + 1536
+  // 3584: a kevent to submit (64 bytes)
+  fun kevent_at(st: USize): USize => st + 3584
+  // 3648: an epoll_event to submit
+  fun epoll_event_at(st: USize): USize => st + 3648
+  // 3664: a pollfd
+  fun pollfd_at(st: USize): USize => st + 3664
+  // 3680: an itimerspec, or a timer read into
+  fun itimerspec_at(st: USize): USize => st + 3680
+  // 3744: a struct sigaction (152 bytes)
+  fun sigaction_at(st: USize): USize => st + 3744
+  // 3792: a socklen_t, or a socket option word
+  fun socklen_at(st: USize): USize => st + 3792
+  // 3800: a multicast request, or an address parsed
+  fun mcast_at(st: USize): USize => st + 3800
+  // 3880: a socket option's value
+  fun sockopt_at(st: USize): USize => st + 3880
+  // 3888: its length
+  fun sockopt_len_at(st: USize): USize => st + 3888
+  // 3904: an address parsed (pony_os_host_ip4/6)
+  fun ip_scratch_at(st: USize): USize => st + 3904
+  // 3936: a timeval (hoof_term.pony)
+  fun timeval_at(st: USize): USize => st + 3936
+  // 4000: where the page map root is set, by compare-and-swap
+  fun page_map_at(st: USize): USize => st + 4000
 
 primitive _Hoof
   """Intrinsics for the runtime: raw memory, atomics, calls."""
@@ -63,13 +149,13 @@ primitive _Rt
   fun bump(size: USize): USize =>
     let st = _Hoof.state()
     let n = (size + 15) and (not USize(15))
-    var p = _Hoof.load64(st)
-    if (p == 0) or ((p + n) > _Hoof.load64(st + 8)) then
+    var p = _State.bump_next(st)
+    if (p == 0) or ((p + n) > _State.bump_end(st)) then
       let chunk = if n > 0x400_0000 then n else 0x400_0000 end
       p = _Os.mmap(chunk)
-      _Hoof.store64(st + 8, p + chunk)
+      _State.set_bump_end(st, p + chunk)
     end
-    _Hoof.store64(st, p + n)
+    _State.set_bump_next(st, p + n)
     p
 
   fun pony_ctx(): USize => _Sched.ctx()
@@ -89,18 +175,18 @@ primitive _Rt
     // usually a constant (the class, then, too): the next of the slots
     // taken for the class (_Heap.alloc's).
     if ctx != 0 then
-      let a = _Hoof.load64(ctx + 8)
+      let a = _Ctx.running(ctx)
       let n = (size + 15) and (not USize(15))
       if (a != 0) and (size != 0) and (n <= 1024) then
-        let h = _Hoof.load64(a + 64)
+        let h = _Actor.heap(a)
         if h != 0 then
           let k = USize(64) - (n - 1).shr_unsafe(4).clz()
-          let at = h + 136 + k.shl_unsafe(3)
+          let at = _HeapRec.taken_at(h) + k.shl_unsafe(3)
           let m = _Hoof.load64(at)
           if m != 0 then
             _Hoof.store64(at, m and (m - 1))
-            _Hoof.store64(a + 184, _Hoof.load64(a + 184) + n)
-            let p = _Hoof.load64(at + 56) + m.ctz().shl_unsafe(k + 4)
+            _Actor.set_heap_used(a, _Actor.heap_used(a) + n)
+            let p = _Hoof.load64(at + _HeapRec.taken_to_first()) + m.ctz().shl_unsafe(k + 4)
             _Heap._zero(p, n)
             return p
           end
@@ -111,33 +197,33 @@ primitive _Rt
 
   fun _alloc_slow(ctx: USize, size: USize): USize =>
     if ctx == 0 then return bump(size) end
-    let a = _Hoof.load64(ctx + 8)
+    let a = _Ctx.running(ctx)
     if a == 0 then return _worker_alloc(ctx, size) end
     let n = (size + 15) and (not USize(15))
-    _Hoof.store64(a + 184, _Hoof.load64(a + 184) + n)
+    _Actor.set_heap_used(a, _Actor.heap_used(a) + n)
     _Heap.alloc(ctx, a, size, false)
 
   fun _worker_pages(ctx: USize, size: USize): USize =>
     """4 KiB aligned pages from the worker's chunk."""
-    var p = (_Hoof.load64(ctx + 16) + 0xfff) and (not USize(0xfff))
-    if (_Hoof.load64(ctx + 16) == 0) or ((p + size) > _Hoof.load64(ctx + 24)) then
+    var p = (_Ctx.alloc_next(ctx) + 0xfff) and (not USize(0xfff))
+    if (_Ctx.alloc_next(ctx) == 0) or ((p + size) > _Ctx.alloc_end(ctx)) then
       let chunk = if size > 0xff_0000 then size + 0x10000 else 0x100_0000 end
       let m = _Os.mmap(chunk)
-      _Hoof.store64(ctx + 24, m + chunk)
+      _Ctx.set_alloc_end(ctx, m + chunk)
       p = (m + 0xfff) and (not USize(0xfff))
     end
-    _Hoof.store64(ctx + 16, p + size)
+    _Ctx.set_alloc_next(ctx, p + size)
     p
 
   fun _worker_alloc(ctx: USize, size: USize): USize =>
     let n = (size + 15) and (not USize(15))
-    var p = _Hoof.load64(ctx + 16)
-    if (p == 0) or ((p + n) > _Hoof.load64(ctx + 24)) then
+    var p = _Ctx.alloc_next(ctx)
+    if (p == 0) or ((p + n) > _Ctx.alloc_end(ctx)) then
       let chunk = if n > 0x100_0000 then n else 0x100_0000 end
       p = _Os.mmap(chunk)
-      _Hoof.store64(ctx + 24, p + chunk)
+      _Ctx.set_alloc_end(ctx, p + chunk)
     end
-    _Hoof.store64(ctx + 16, p + n)
+    _Ctx.set_alloc_next(ctx, p + n)
     p
 
   fun pony_realloc(ctx: USize, p: USize, size: USize, copy: USize): USize =>
@@ -196,29 +282,29 @@ primitive _Rt
   // ---- Actors ----
 
   fun pony_create(ctx: USize, desc: USize, orphaned: Bool): USize =>
-    let size = _Hoof.load32(desc + 4).usize()
-    let a = if (ctx != 0) and (_Hoof.load8(desc + 101) != 0) then
+    let size = _Desc.size(desc).usize()
+    let a = if (ctx != 0) and (_Desc.embeds(desc) != 0) then
         // An actor with embedded fields: pages of its own, which the page
         // map says are its (an embedded field's address finds it).
         let pages = (size + 0xfff) and (not USize(0xfff))
         let p = _worker_pages(ctx, pages)
         let r = _Rt.alloc(176)
-        _Hoof.store64(r, p)
-        _Hoof.store64(r + 8, p)
-        _Hoof.store64(r + 16, 8)
-        _Hoof.store64(r + 24, pages)
+        _Chunk.set_owner(r, p)
+        _Chunk.set_base(r, p)
+        _Chunk.set_cls(r, 8)                   // inside an actor
+        _Chunk.set_slot_size(r, pages)
         _PageMap.set(p, pages, r)
         p
       else _new_actor(ctx, size) end
     _Hoof.store64(a, desc)
-    _Hoof.store64(a + 192, 0x4000)    // heap.next_gc: libponyrt's initial
+    _Actor.set_heap_next_gc(a, 0x4000)    // heap.next_gc: libponyrt's initial
     _Sched.init_actor(a)
     // Its GC: the first epoch, and a reference its creator holds.
     _Gc.done(_Gc.gc(a))
     // (Before the workers start, as Main making Env, it is the program's.)
-    let cur = if (ctx == 0) or (_Hoof.load64(_Sched.block() + 192) == 0) then
+    let cur = if (ctx == 0) or (_SchedBlock.contexts(_Sched.block()) == 0) then
         USize(0)
-      else _Hoof.load64(ctx + 8) end
+      else _Ctx.running(ctx) end
     if (cur != 0) and not orphaned then
       _Hoof.store64(_Gc.gc(a) + 8, _Gc.inc_more())
       _Gc.create_actor(cur, a)
@@ -227,35 +313,35 @@ primitive _Rt
       // never collected.
       _Hoof.store64(_Gc.gc(a) + 8, 1)
     end
-    if _Hoof.load64(desc + 88) != 0 then _Sched.note(_Sched.block() + 272, a) end
+    if _Desc.final(desc) != 0 then _Sched.note(_SchedBlock.actors_final_at(_Sched.block()), a) end
     _Cycle.note(a)
     a
 
   fun hoof_finalise_rest() =>
     """After primitives' finalisers: what they made."""
-    _Sched.finalise(_Sched.block() + 264)
+    _Sched.finalise(_SchedBlock.finalisers_at(_Sched.block()))
 
   fun pony_alloc_final(ctx: USize, size: USize): USize =>
     """An object with a finaliser: noted, to be finalised."""
     // In an actor's heap, the heap runs it when the object is collected
     // (or at the end); else it is noted for the end.
     if ctx != 0 then
-      let a = _Hoof.load64(ctx + 8)
+      let a = _Ctx.running(ctx)
       if a != 0 then
-        _Hoof.store64(a + 184, _Hoof.load64(a + 184) + ((size + 15) and (not USize(15))))
+        _Actor.set_heap_used(a, _Actor.heap_used(a) + ((size + 15) and (not USize(15))))
         return _Heap.alloc(ctx, a, size, true)
       end
     end
     let p = pony_alloc(ctx, size)
-    _Sched.note(_Sched.block() + 264, p)
+    _Sched.note(_SchedBlock.finalisers_at(_Sched.block()), p)
     p
 
   // The rest of pony.h's allocation: by size class (32 << class bytes, as
   // libponyrt's), large, and shared, all as pony_alloc.
   fun pony_alloc_msg(index: U32, id: U32): USize =>
     let m = _Sched.alloc_msg(USize(32) << index.usize())
-    _Hoof.store32(m, index)
-    _Hoof.store32(m + 4, id)
+    _Msg.set_index(m, index)
+    _Msg.set_id(m, id)
     m
 
   fun pony_sendv(ctx: USize, to: USize, first: USize, last: USize,
@@ -264,7 +350,7 @@ primitive _Rt
     var n: USize = 1
     var m = first
     while m != last do
-      m = _Hoof.load64(m + 8)
+      m = _Msg.next(m)
       n = n + 1
     end
     _Sched.send(to, first, last, n)
@@ -290,22 +376,22 @@ primitive _Rt
     (then ponyint_gc_finish); else 0.
     """
     if ctx == 0 then return 0 end
-    let a = _Hoof.load64(ctx + 8)
-    if (a == 0) or (_Hoof.load64(a + 184) <= _Hoof.load64(a + 192)) then return 0 end
+    let a = _Ctx.running(ctx)
+    if (a == 0) or (_Actor.heap_used(a) <= _Actor.heap_next_gc(a)) then return 0 end
     _Gc.collect_begin(ctx, a)
     ctx
 
   fun ponyint_gc_finish(ctx: USize): Bool =>
     """A poll's collection, its roots traced, finished."""
-    _Gc.collect_end(ctx, _Hoof.load64(ctx + 8))
+    _Gc.collect_end(ctx, _Ctx.running(ctx))
     true
 
   fun pony_triggergc(ctx: USize) =>
     """The running actor collects after this behaviour."""
     if ctx == 0 then return end
-    let a = _Hoof.load64(ctx + 8)
-    if a != 0 then _Hoof.store64(a + 192, 0) end
-  fun pony_schedulers(): U32 => _Hoof.load64(_Sched.block() + 152).u32()
+    let a = _Ctx.running(ctx)
+    if a != 0 then _Actor.set_heap_next_gc(a, 0) end
+  fun pony_schedulers(): U32 => _SchedBlock.workers(_Sched.block()).u32()
   fun pony_min_schedulers(): U32 => _Options.min_threads()
   fun pony_active_schedulers(): U32 => pony_schedulers()
   fun pony_scheduler_index(): I32 =>
@@ -313,9 +399,9 @@ primitive _Rt
     if c == 0 then return -1 end
     // A pinned actor reports libponyrt's pinned actor thread (-999),
     // though hoof's workers all may run it.
-    let a = _Hoof.load64(c + 8)
-    if (a != 0) and (_Hoof.load64(a + 304) != 0) then return -999 end
-    _Hoof.load64(c).i32()
+    let a = _Ctx.running(c)
+    if (a != 0) and (_Actor.pinned(a) != 0) then return -999 end
+    _Ctx.worker(c).i32()
   fun pony_scheduler_yield() => None
   fun ponyint_assert_disable_popups() => None   // a Windows matter
   fun ponyint_wnohang(): I32 => _Process.wnohang()
@@ -337,8 +423,8 @@ primitive _Rt
     """An actor's pinned flag (byte 304 of the runtime's part of it)."""
     let c = _Sched.ctx()
     if c == 0 then return end
-    let a = _Hoof.load64(c + 8)
-    if a != 0 then _Hoof.store64(a + 304, v) end
+    let a = _Ctx.running(c)
+    if a != 0 then _Actor.set_pinned(a, v) end
   fun pony_apply_backpressure() => None
   fun pony_release_backpressure() => None
   fun pony_tracing_set_categories(c: U64): I32 =>
@@ -352,13 +438,13 @@ primitive _Rt
     1 (TracingLogFileError) if it can't be made.
     """
     let st = _Hoof.state()
-    if _Hoof.load64(st + 3928) != 0 then return 0 end
+    if _State.trace_fd(st) != 0 then return 0 end
     let path = "ponytrace.json\x00"
     // O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644
     let fd = _Os.open(path.cpointer().usize(),
       ifdef freebsd then 0x100601 else 0x80241 end, 0x1A4)
     if (fd.isize() < 0) then return 2 end
-    _Hoof.store64(st + 3928, fd + 1)
+    _State.set_trace_fd(st, fd + 1)
     0
   fun pony_tracing_disable_categories(c: U64): I32 => 0
   fun ponyint_pool_adjust_size(size: USize): USize =>
@@ -405,11 +491,11 @@ primitive _Rt
     // in Main's heap and marked as its other objects are.
     _Sched.early_context()
     // The environment follows argv and its null.
-    _Hoof.store64(_Hoof.state() + 232, argv + ((argc.usize() + 1) * 8))
+    _State.set_envp(_Hoof.state(), argv + ((argc.usize() + 1) * 8))
     _Options.init(argc, argv)
 
   fun ponyint_become(ctx: USize, a: USize) =>
-    if ctx != 0 then _Hoof.store64(ctx + 8, a) end
+    if ctx != 0 then _Ctx.set_running(ctx, a) end
 
   // The GC is not there yet: tracing does nothing.
   // ---- Tracing (hoof_gc.pony) ----
@@ -423,7 +509,7 @@ primitive _Rt
   fun hoof_unfinal(p: USize) =>
     """An object whose constructor raised: no finaliser for it."""
     let ch = _PageMap.get(p)
-    if (ch == 0) or (_Hoof.load64(ch + 16) == 8) then return end
+    if (ch == 0) or (_Chunk.cls(ch) == 8) then return end
     _Heap.unfinal(ch, p)
 
   fun ponyint_trace_tuple(ctx: USize, p: USize, walk: USize) =>
@@ -461,9 +547,9 @@ primitive _Rt
   fun actormap_has_actor(m: USize, a: USize): Bool => _GcHooks.actormap_has_actor(m, a)
   fun actormap_actor_rc(m: USize, a: USize): USize => _GcHooks.actormap_actor_rc(m, a)
 
-  fun pony_get_exitcode(): I32 => _Hoof.load32(_Hoof.state() + 32).i32()
+  fun pony_get_exitcode(): I32 => _State.exit_code(_Hoof.state()).i32()
 
-  fun pony_exitcode(code: I32) => _Hoof.store32(_Hoof.state() + 32, code.u32())
+  fun pony_exitcode(code: I32) => _State.set_exit_code(_Hoof.state(), code.u32())
 
   // ---- I/O events (hoof_asio.pony) ----
 
@@ -472,7 +558,7 @@ primitive _Rt
   =>
     """ponyc 0.78's: the owner is the actor running."""
     let c = _Sched.ctx()
-    let owner = if c == 0 then 0 else _Hoof.load64(c + 8) end
+    let owner = if c == 0 then 0 else _Ctx.running(c) end
     if owner == 0 then return 0 end
     _Asio.create(owner, fd.usize(), flags, nsec, noisy)
 
@@ -494,12 +580,12 @@ primitive _Rt
   fun pony_asio_event_get_writeable(ev: USize): Bool => _Asio.owned(ev) and _Asio.get_writeable(ev)
   fun pony_asio_event_resubscribe_1(ev: USize) =>
     """ponyc 0.78's: the event's own read and write interest."""
-    if _Asio.owned(ev) then pony_asio_event_resubscribe(ev, _Hoof.load32(ev + 12)) end
+    if _Asio.owned(ev) then pony_asio_event_resubscribe(ev, _Event.flags(ev)) end
   fun pony_asio_event_resubscribe(ev: USize, flags: U32) =>
     if not _Asio.owned(ev) then return end
     if (flags and _AsioFlags.read()) != 0 then _Asio.resubscribe_read(ev) end
     if (flags and _AsioFlags.write()) != 0 then _Asio.resubscribe_write(ev) end
-  fun pony_asio_event_nsec(ev: USize): U64 => if _Asio.owned(ev) then _Hoof.load64(ev + 32).u64() else 0 end
+  fun pony_asio_event_nsec(ev: USize): U64 => if _Asio.owned(ev) then _Event.nsec(ev).u64() else 0 end
 
   // ---- Sockets (hoof_net.pony) ----
 
@@ -544,9 +630,9 @@ primitive _Rt
     end
   fun pony_os_getaddr(node: USize, ipaddr: USize) => _Net.getaddr(node, ipaddr)
   fun pony_os_nextaddr(node: USize): USize => _Net.next(node)
-  fun pony_os_host_ip4(host: USize): Bool => _Net.parse(2, host, _Hoof.state() + 3904)
+  fun pony_os_host_ip4(host: USize): Bool => _Net.parse(2, host, _State.ip_scratch_at(_Hoof.state()))
   fun pony_os_host_ip6(host: USize): Bool =>
-    _Net.parse(_Net.af6(), host, _Hoof.state() + 3904)
+    _Net.parse(_Net.af6(), host, _State.ip_scratch_at(_Hoof.state()))
   fun ponyint_address_length(ipaddr: USize): U32 => _Net.address_length(ipaddr)
   fun pony_os_ipv4(ipaddr: USize): Bool => _Net._family(ipaddr + 8) == 2
   fun pony_os_ipv6(ipaddr: USize): Bool => _Net._family(ipaddr + 8) == _Net.af6()
@@ -586,8 +672,8 @@ primitive _Rt
     programs built with runtimestats): zeroes.
     """
     let st = _Hoof.state()
-    if _Hoof.load64(st + 4016) == 0 then _Hoof.store64(st + 4016, alloc(256)) end
-    _Hoof.load64(st + 4016)
+    if _State.stats(st) == 0 then _State.set_stats(st, alloc(256)) end
+    _State.stats(st)
 
   // ponyc after 0.78.2 (net's runtime_backend): the events belong to the
   // running actor; reads and writes give a result (0 OK, 1 retry, 2
@@ -639,9 +725,9 @@ primitive _Rt
     count: USize): U8
   =>
     if not _Asio.owned(ev) then return _Net.result(USize.max_value(), count) end
-    let lenp = _Hoof.state() + 3792
+    let lenp = _State.socklen_at(_Hoof.state())
     _Hoof.store32(lenp, 28)
-    _Net.sent(_Os.recvfrom(_Hoof.load64(ev + 16), buf, len, _Net.dontwait(),
+    _Net.sent(_Os.recvfrom(_Event.fd(ev), buf, len, _Net.dontwait(),
       ipaddr + 8, lenp), count)
   fun pony_os_sendto_5(fd: U32, buf: USize, len: USize, ipaddr: USize,
     count: USize): U8
@@ -709,8 +795,8 @@ primitive _Rt
 
   fun _newline(fd: USize) =>
     let st = _Hoof.state()
-    _Hoof.store8(st + 40, 10)
-    _Os.write(fd, st + 40, 1)
+    _Hoof.store8(_State.newline_at(st), 10)
+    _Os.write(fd, _State.newline_at(st), 1)
 
 
   // ---- Numbers ----

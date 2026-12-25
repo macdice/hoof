@@ -16,6 +16,21 @@ use @getrlimit[I32](res: I32, rl: USize)
 use @waitid[I32](idtype: I32, id: U32, info: USize, options: I32)
 use @waitpid[I32](pid: I32, status: USize, options: I32)
 
+primitive _SigInfo
+  """
+  A siginfo_t from waitid, the fields read (Linux and FreeBSD agree on
+  them for a child's state).
+  """
+  // 8: si_code: CLD_EXITED, CLD_KILLED, ...
+  fun code(info: USize): U32 => _Hoof.load32(info + 8)
+  fun set_code(info: USize, v: U32) => _Hoof.store32(info + 8, v)
+  // 16: si_pid (0: no child changed)
+  fun pid(info: USize): U32 => _Hoof.load32(info + 16)
+  fun set_pid(info: USize, v: U32) => _Hoof.store32(info + 16, v)
+  // 24: si_status
+  fun status(info: USize): U32 => _Hoof.load32(info + 24)
+  fun set_status(info: USize, v: U32) => _Hoof.store32(info + 24, v)
+
 primitive _Process
   fun _enosys(): I32 =>
     _Net.set_errno(38)
@@ -152,10 +167,10 @@ primitive _Process
       end
       return -1
     end
-    let si_pid = _Hoof.load32(info + 16).i32()
+    let si_pid = _SigInfo.pid(info).i32()
     if si_pid == 0 then return 0 end
-    let status = _Hoof.load32(info + 24)
-    let ws: U32 = match _Hoof.load32(info + 8)
+    let status = _SigInfo.status(info)
+    let ws: U32 = match _SigInfo.code(info)
       | 1 => (status and 0xff) << 8                  // CLD_EXITED
       | 2 => status and 0x7f                         // CLD_KILLED
       | 3 => (status and 0x7f) or 0x80               // CLD_DUMPED

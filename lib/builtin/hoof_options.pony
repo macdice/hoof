@@ -5,66 +5,132 @@ options/options.c take them: defaults, then Main.runtime_override_defaults
 command line, which are taken out of argv.  A bad option or value is
 reported on stdout, as libponyrt does, and the program exits with 255.
 
-The options (libponyrt's options_t, which RuntimeOptions lays out the
-same; 112 bytes, at the address at byte 416 of the runtime's state):
-     0  threads (u32)            4  min threads (u32)       8  noscale
-    12  suspend threshold (u32) 16  cd interval (u32)      24  gc initial
-    32  gc factor (f64)         40  noyield  41 noblock  42 pin  43 pinasio
-    44  pinpat                  48  stats interval (u32)   52  version
-    53  ponyhelp                56  memory profile (u32)
-    64  tracing format          72  tracing output         80  categories
-    88  tracing mode            96  flight recorder buffer
-   104  handle term/int        105  pin tracing thread
+The options: _Opts, below.
 """
 
 use @strtod[F64](s: USize, endp: USize)
 use @Main_runtime_override_defaults_oo[None](opt: USize)
 
+primitive _Opts
+  """
+  The options (libponyrt's options_t, which RuntimeOptions lays out the
+  same; 112 bytes, at _State.options).
+  """
+  // 0: --ponymaxthreads
+  fun threads(o: USize): U32 => _Hoof.load32(o)
+  fun set_threads(o: USize, v: U32) => _Hoof.store32(o, v)
+  // 4: --ponyminthreads
+  fun min_threads(o: USize): U32 => _Hoof.load32(o + 4)
+  fun set_min_threads(o: USize, v: U32) => _Hoof.store32(o + 4, v)
+  // 8: --ponynoscale
+  fun noscale(o: USize): U8 => _Hoof.load8(o + 8)
+  fun set_noscale(o: USize, v: U8) => _Hoof.store8(o + 8, v)
+  // 12: --ponysuspendthreshold
+  fun suspend_threshold(o: USize): U32 => _Hoof.load32(o + 12)
+  fun set_suspend_threshold(o: USize, v: U32) => _Hoof.store32(o + 12, v)
+  // 16: --ponycdinterval (ms)
+  fun cd_interval(o: USize): U32 => _Hoof.load32(o + 16)
+  fun set_cd_interval(o: USize, v: U32) => _Hoof.store32(o + 16, v)
+  // 24: --ponygcinitial (a power of two)
+  fun gc_initial(o: USize): USize => _Hoof.load64(o + 24)
+  fun set_gc_initial(o: USize, v: USize) => _Hoof.store64(o + 24, v)
+  // 32: --ponygcfactor (an F64, as its bits)
+  fun gc_factor(o: USize): USize => _Hoof.load64(o + 32)
+  fun set_gc_factor(o: USize, v: USize) => _Hoof.store64(o + 32, v)
+  // 40: --ponynoyield
+  fun noyield(o: USize): U8 => _Hoof.load8(o + 40)
+  fun set_noyield(o: USize, v: U8) => _Hoof.store8(o + 40, v)
+  // 41: --ponynoblock
+  fun noblock(o: USize): U8 => _Hoof.load8(o + 41)
+  fun set_noblock(o: USize, v: U8) => _Hoof.store8(o + 41, v)
+  // 42: --ponypin
+  fun pin(o: USize): U8 => _Hoof.load8(o + 42)
+  fun set_pin(o: USize, v: U8) => _Hoof.store8(o + 42, v)
+  // 43: --ponypinasio
+  fun pinasio(o: USize): U8 => _Hoof.load8(o + 43)
+  fun set_pinasio(o: USize, v: U8) => _Hoof.store8(o + 43, v)
+  // 44: --ponypinpat
+  fun pinpat(o: USize): U8 => _Hoof.load8(o + 44)
+  fun set_pinpat(o: USize, v: U8) => _Hoof.store8(o + 44, v)
+  // 48: --ponyprintstatsinterval (s)
+  fun stats_interval(o: USize): U32 => _Hoof.load32(o + 48)
+  fun set_stats_interval(o: USize, v: U32) => _Hoof.store32(o + 48, v)
+  // 52: --ponyversion
+  fun version(o: USize): U8 => _Hoof.load8(o + 52)
+  fun set_version(o: USize, v: U8) => _Hoof.store8(o + 52, v)
+  // 53: --ponyhelp
+  fun help(o: USize): U8 => _Hoof.load8(o + 53)
+  fun set_help(o: USize, v: U8) => _Hoof.store8(o + 53, v)
+  // 56: --ponymemoryprofile
+  fun memory_profile(o: USize): U32 => _Hoof.load32(o + 56)
+  fun set_memory_profile(o: USize, v: U32) => _Hoof.store32(o + 56, v)
+  // 64: --ponytracingformat
+  fun tracing_format(o: USize): USize => _Hoof.load64(o + 64)
+  fun set_tracing_format(o: USize, v: USize) => _Hoof.store64(o + 64, v)
+  // 72: --ponytracingoutput
+  fun tracing_output(o: USize): USize => _Hoof.load64(o + 72)
+  fun set_tracing_output(o: USize, v: USize) => _Hoof.store64(o + 72, v)
+  // 80: --ponytracingcategories
+  fun tracing_categories(o: USize): USize => _Hoof.load64(o + 80)
+  fun set_tracing_categories(o: USize, v: USize) => _Hoof.store64(o + 80, v)
+  // 88: --ponytracingmode
+  fun tracing_mode(o: USize): USize => _Hoof.load64(o + 88)
+  fun set_tracing_mode(o: USize, v: USize) => _Hoof.store64(o + 88, v)
+  // 96: --ponytracingflightrecorderbuffersize
+  fun flight_buffer(o: USize): USize => _Hoof.load64(o + 96)
+  fun set_flight_buffer(o: USize, v: USize) => _Hoof.store64(o + 96, v)
+  // 104: handle SIGTERM and SIGINT
+  fun handle_term(o: USize): U8 => _Hoof.load8(o + 104)
+  fun set_handle_term(o: USize, v: U8) => _Hoof.store8(o + 104, v)
+  // 105: pin the tracing thread
+  fun pin_tracing(o: USize): U8 => _Hoof.load8(o + 105)
+  fun set_pin_tracing(o: USize, v: U8) => _Hoof.store8(o + 105, v)
+
 primitive _Options
-  fun block(): USize => _Hoof.load64(_Hoof.state() + 416)
+  fun block(): USize => _State.options(_Hoof.state())
 
   fun init(argc: I32, argv: USize): I32 =>
     """pony_init's options: returns the new argc."""
     let o = _Rt.alloc(112)
-    _Hoof.store64(_Hoof.state() + 416, o)
-    _Hoof.store32(o + 16, 100)                 // cd interval
-    _Hoof.store64(o + 24, 14)                  // gc initial
-    _Hoof.store64(o + 32, F64(2.0).bits().usize())
-    _Hoof.store32(o + 48, U32.max_value())     // stats interval
-    _Hoof.store64(o + 96, 16384)               // flight recorder buffer
+    _State.set_options(_Hoof.state(), o)
+    _Opts.set_cd_interval(o, 100)
+    _Opts.set_gc_initial(o, 14)
+    _Opts.set_gc_factor(o, F64(2.0).bits().usize())
+    _Opts.set_stats_interval(o, U32.max_value())
+    _Opts.set_flight_buffer(o, 16384)
     @Main_runtime_override_defaults_oo(o)
-    let conflict = (_Hoof.load8(o + 8) != 0) and (_Hoof.load32(o + 4) != 0)
+    let conflict = (_Opts.noscale(o) != 0) and (_Opts.min_threads(o) != 0)
     let n = parse(argc.usize(), argv, o)
-    if _Hoof.load8(o + 53) != 0 then
+    if _Opts.help(o) != 0 then
       out("Pony runtime options: see --ponyhelp in ponyc's documentation.\n")
       quit(0)
     end
-    if _Hoof.load8(o + 52) != 0 then
+    if _Opts.version(o) != 0 then
       out("0.78.2-hoof\n")
       quit(0)
     end
     if conflict then bad("ponyminthreads & ponynoscale are mutually exclusive") end
-    if _Hoof.load64(o + 24) >= 64 then bad("ponygcinitial is too large") end
-    let frb = _Hoof.load64(o + 96)
+    if _Opts.gc_initial(o) >= 64 then bad("ponygcinitial is too large") end
+    let frb = _Opts.flight_buffer(o)
     if frb == 0 then bad("ponytracingflightrecorderbuffer can't be less than 1") end
     if frb > max_flight() then bad("ponytracingflightrecorderbuffer is too large") end
-    if _Hoof.load32(o + 12) > 1000 then
+    if _Opts.suspend_threshold(o) > 1000 then
       bad("ponysuspendthreshold can't be more than 1000")
     end
-    let cd = _Hoof.load32(o + 16)
+    let cd = _Opts.cd_interval(o)
     if cd < 10 then bad("ponycdinterval can't be less than 10") end
     if cd > 1000 then bad("ponycdinterval can't be more than 1000") end
-    let f = F64.from_bits(_Hoof.load64(o + 32).u64())
+    let f = F64.from_bits(_Opts.gc_factor(o).u64())
     if (f != f) or (f > F64.max_value()) or (f < 1.0) then
       bad("ponygcfactor must be a finite number of at least 1.0")
     end
-    if _Hoof.load32(o + 48) == 0 then
+    if _Opts.stats_interval(o) == 0 then
       bad("ponyprintstatsinterval can't be less than 1 second")
     end
-    let mp = _Hoof.load32(o + 56)
+    let mp = _Opts.memory_profile(o)
     if (mp != 0) and (mp > 10) then bad("ponymemoryprofile must be between 1 and 10") end
     // The thread counts, final here.
-    var t = _Hoof.load32(o)
+    var t = _Opts.threads(o)
     let ncpu = _Sched.cpus().u32()
     if t == 0 then
       t = _Sched.default_threads().u32()
@@ -75,8 +141,8 @@ primitive _Options
       out(ncpu.string())
       bad(")")
     end
-    if _Hoof.load8(o + 8) != 0 then _Hoof.store32(o + 4, t) end
-    let mt = _Hoof.load32(o + 4)
+    if _Opts.noscale(o) != 0 then _Opts.set_min_threads(o, t) end
+    let mt = _Opts.min_threads(o)
     if mt > t then
       out("Can't have --ponyminthreads > --ponymaxthreads (")
       out(mt.string())
@@ -84,7 +150,7 @@ primitive _Options
       out(t.string())
       bad(")")
     end
-    _Hoof.store32(o, t)
+    _Opts.set_threads(o, t)
     n.i32()
 
   fun max_flight(): USize => ((USize.max_value() >> 1) / 8) + 1
@@ -92,11 +158,11 @@ primitive _Options
   fun threads(): USize =>
     """--ponymaxthreads (or its override), else 0."""
     let o = block()
-    if o == 0 then 0 else _Hoof.load32(o).usize() end
+    if o == 0 then 0 else _Opts.threads(o).usize() end
 
   fun min_threads(): U32 =>
     let o = block()
-    if o == 0 then 0 else _Hoof.load32(o + 4) end
+    if o == 0 then 0 else _Opts.min_threads(o) end
 
   fun out(s: String) => _Os.write(1, s.cpointer().usize(), s.size())
 
@@ -183,7 +249,7 @@ primitive _Options
       argc = argc - remove
       _Hoof.store64(argv + (argc * 8), 0)
     end
-    if (_Hoof.load8(o + 8) != 0) and minthreads_set then
+    if (_Opts.noscale(o) != 0) and minthreads_set then
       bad("--ponyminthreads & --ponynoscale are mutually exclusive")
     end
     argc
@@ -229,21 +295,21 @@ primitive _Options
     """parse_opts: one option's value, checked."""
     let n = name(id)
     match id
-    | 1 => _Hoof.store32(o, uint(n, v, 1, "can't be less than 1"))
-    | 2 => _Hoof.store32(o + 4, uint(n, v, 0, "can't be less than 0"))
-    | 3 => _Hoof.store8(o + 8, 1)
+    | 1 => _Opts.set_threads(o, uint(n, v, 1, "can't be less than 1"))
+    | 2 => _Opts.set_min_threads(o, uint(n, v, 0, "can't be less than 0"))
+    | 3 => _Opts.set_noscale(o, 1)
     | 4 =>
       let x = uint(n, v, 1, "can't be less than 1")
       if x > 1000 then err_out(n, "can't be more than 1000") end
-      _Hoof.store32(o + 12, x)
+      _Opts.set_suspend_threshold(o, x)
     | 5 =>
       let x = uint(n, v, 10, "can't be less than 10")
       if x > 1000 then err_out(n, "can't be more than 1000") end
-      _Hoof.store32(o + 16, x)
+      _Opts.set_cd_interval(o, x)
     | 6 =>
       let x = whole(n, v, 0, USize.max_value().u64(), "can't be less than 0")
       if x >= 64 then err_out(n, "can't be 64 or greater") end
-      _Hoof.store64(o + 24, x.usize())
+      _Opts.set_gc_initial(o, x.usize())
     | 7 =>
       let endp = _Rt.alloc(8)
       let x = @strtod(v, endp)
@@ -254,28 +320,28 @@ primitive _Options
       then
         err_out(n, "must be a finite number of at least 1.0")
       end
-      _Hoof.store64(o + 32, x.bits().usize())
-    | 8 => _Hoof.store8(o + 40, 1)
-    | 9 => _Hoof.store8(o + 41, 1)
-    | 10 => _Hoof.store8(o + 42, 1)
-    | 11 => _Hoof.store8(o + 43, 1)
-    | 12 => _Hoof.store8(o + 44, 1)
-    | 13 => _Hoof.store32(o + 48, uint(n, v, 1, "can't be less than 1 second"))
+      _Opts.set_gc_factor(o, x.bits().usize())
+    | 8 => _Opts.set_noyield(o, 1)
+    | 9 => _Opts.set_noblock(o, 1)
+    | 10 => _Opts.set_pin(o, 1)
+    | 11 => _Opts.set_pinasio(o, 1)
+    | 12 => _Opts.set_pinpat(o, 1)
+    | 13 => _Opts.set_stats_interval(o, uint(n, v, 1, "can't be less than 1 second"))
     | 14 =>
       let x = uint(n, v, 1, "must be between 1 and 10")
       if x > 10 then err_out(n, "must be between 1 and 10") end
-      _Hoof.store32(o + 56, x)
-    | 15 => _Hoof.store8(o + 52, 1)
-    | 16 => _Hoof.store8(o + 53, 1)
-    | 17 => _Hoof.store64(o + 64, v)
-    | 18 => _Hoof.store64(o + 72, v)
-    | 19 => _Hoof.store64(o + 80, v)
-    | 20 => _Hoof.store64(o + 88, v)
+      _Opts.set_memory_profile(o, x)
+    | 15 => _Opts.set_version(o, 1)
+    | 16 => _Opts.set_help(o, 1)
+    | 17 => _Opts.set_tracing_format(o, v)
+    | 18 => _Opts.set_tracing_output(o, v)
+    | 19 => _Opts.set_tracing_categories(o, v)
+    | 20 => _Opts.set_tracing_mode(o, v)
     | 21 =>
-      _Hoof.store64(o + 96,
+      _Opts.set_flight_buffer(o,
         whole(n, v, 1, max_flight().u64(), "can't be less than 1").usize())
-    | 22 => _Hoof.store8(o + 104, 1)
-    | 23 => _Hoof.store8(o + 105, 1)
+    | 22 => _Opts.set_handle_term(o, 1)
+    | 23 => _Opts.set_pin_tracing(o, 1)
     end
 
   fun _space(c: U8): Bool =>

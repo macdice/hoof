@@ -90,7 +90,7 @@ primitive _Net
     _Os.socket(_family(sa).usize(), kind or _nonblock(), 0)
 
   fun _reuse(fd: USize) =>
-    let one = _Hoof.state() + 3792
+    let one = _State.socklen_at(_Hoof.state())
     _Hoof.store32(one, 1)
     ifdef freebsd then _Os.setsockopt(fd, 0xFFFF, 4, one, 4)      // SO_REUSEADDR
     else _Os.setsockopt(fd, 1, 2, one, 4) end
@@ -181,7 +181,7 @@ primitive _Net
   fun accept(ev: USize): I32 =>
     """A new socket, 0 if none is waiting, -1 on error."""
     if ev == 0 then return -1 end
-    let r = _Os.accept4(_Hoof.load64(ev + 16), 0, 0, _nonblock())
+    let r = _Os.accept4(_Event.fd(ev), 0, 0, _nonblock())
     if _Os.failed(r) then
       if _eagain(r) then 0 else -1 end
     else
@@ -190,7 +190,7 @@ primitive _Net
 
   fun recv(ev: USize, buf: USize, len: USize): USize ? =>
     """Called without the I/O lock: only the event's owner reads its socket."""
-    let r = _Os.recvfrom(_Hoof.load64(ev + 16), buf, len, 0, 0, 0)
+    let r = _Os.recvfrom(_Event.fd(ev), buf, len, 0, 0, 0)
     if _Os.failed(r) then
       if _eagain(r) then return 0 end
       error
@@ -200,7 +200,7 @@ primitive _Net
 
   fun writev(ev: USize, iov: USize, count: USize): USize ? =>
     """As recv, without the I/O lock."""
-    let r = _Os.writev(_Hoof.load64(ev + 16), iov, count)
+    let r = _Os.writev(_Event.fd(ev), iov, count)
     if _Os.failed(r) then
       if _eagain(r) then return 0 end
       error
@@ -208,9 +208,9 @@ primitive _Net
     r
 
   fun recvfrom(ev: USize, buf: USize, len: USize, ipaddr: USize): USize ? =>
-    let lenp = _Hoof.state() + 3792
+    let lenp = _State.socklen_at(_Hoof.state())
     _Hoof.store32(lenp, 28)
-    let r = _Os.recvfrom(_Hoof.load64(ev + 16), buf, len, 0, ipaddr + 8, lenp)
+    let r = _Os.recvfrom(_Event.fd(ev), buf, len, 0, ipaddr + 8, lenp)
     if _Os.failed(r) then
       if _eagain(r) then return 0 end
       error
@@ -238,14 +238,14 @@ primitive _Net
     if l == 0 then U32.max_value() else l.u32() end
 
   fun broadcast(fd: USize, state: Bool) =>
-    let v = _Hoof.state() + 3792
+    let v = _State.socklen_at(_Hoof.state())
     _Hoof.store32(v, if state then 1 else 0 end)
     ifdef freebsd then _Os.setsockopt(fd, 0xFFFF, 0x20, v, 4)    // SO_BROADCAST
     else _Os.setsockopt(fd, 1, 6, v, 4) end
 
   fun multicast(fd: USize, group: USize, to: USize, join: Bool) =>
     """IPv4 groups: IP_ADD_MEMBERSHIP or IP_DROP_MEMBERSHIP."""
-    let m = _Hoof.state() + 3800
+    let m = _State.mcast_at(_Hoof.state())
     _Hoof.store64(m, 0)
     if not parse(2, group, m) then return end
     if (to != 0) and (_Hoof.load8(to) != 0) then
@@ -256,7 +256,7 @@ primitive _Net
     _Os.setsockopt(fd, 0, opt, m, 8)
 
   fun multicast_interface(fd: USize, from: USize) =>
-    let a = _Hoof.state() + 3800
+    let a = _State.mcast_at(_Hoof.state())
     if not parse(2, from, a) then return end
     _Os.setsockopt(fd, 0, ifdef freebsd then 9 else 32 end, a, 4)   // IP_MULTICAST_IF
 
@@ -266,14 +266,14 @@ primitive _Net
 
   fun sockname(fd: USize, ipaddr: USize): Bool =>
     // The address goes where NetAddress keeps it: after the descriptor.
-    let lenp = _Hoof.state() + 3792
+    let lenp = _State.socklen_at(_Hoof.state())
     _Hoof.store32(lenp, 28)
     if _Os.failed(_Os.getsockname(fd, ipaddr + 8, lenp)) then return false end
     _any_to_loopback(ipaddr + 8)
     true
 
   fun peername(fd: USize, ipaddr: USize): Bool =>
-    let lenp = _Hoof.state() + 3792
+    let lenp = _State.socklen_at(_Hoof.state())
     _Hoof.store32(lenp, 28)
     if _Os.failed(_Os.getpeername(fd, ipaddr + 8, lenp)) then return false end
     _any_to_loopback(ipaddr + 8)
@@ -284,7 +284,7 @@ primitive _Net
   fun owner(): USize =>
     """The running actor, whose events new ones are."""
     let c = _Sched.ctx()
-    if c == 0 then 0 else _Hoof.load64(c + 8) end
+    if c == 0 then 0 else _Ctx.running(c) end
 
   fun dontwait(): USize => ifdef freebsd then 0x80 else 0x40 end   // MSG_DONTWAIT
 
@@ -323,8 +323,8 @@ primitive _Net
     r
 
   fun connected(fd: USize): Bool =>
-    let v = _Hoof.state() + 3880
-    let len = _Hoof.state() + 3888
+    let v = _State.sockopt_at(_Hoof.state())
+    let len = _State.sockopt_len_at(_Hoof.state())
     _Hoof.store32(v, 1)
     _Hoof.store32(len, 4)
     let lvl: USize = ifdef freebsd then 0xFFFF else 1 end
@@ -332,7 +332,7 @@ primitive _Net
     (not _Os.failed(_Os.getsockopt(fd, lvl, so_error, v, len))) and (_Hoof.load32(v) == 0)
 
   fun _int_opt(fd: USize, lvl: USize, opt: USize, value: I32) =>
-    let v = _Hoof.state() + 3880
+    let v = _State.sockopt_at(_Hoof.state())
     _Hoof.store32(v, value.u32())
     _Os.setsockopt(fd, lvl, opt, v, 4)
 
@@ -356,7 +356,7 @@ primitive _Net
     _int_opt(fd, 6, 1, if state then 1 else 0 end)                 // TCP_NODELAY
 
   fun multicast_byte(fd: USize, opt: USize, v: U8) =>
-    let p = _Hoof.state() + 3880
+    let p = _State.sockopt_at(_Hoof.state())
     _Hoof.store8(p, v)
     _Os.setsockopt(fd, 0, opt, p, 1)
 

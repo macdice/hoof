@@ -26,9 +26,27 @@ The detector looks at most once a cd interval (--ponycdinterval, in
 milliseconds), and not with --ponynoblock.
 """
 
+primitive _CycleEntry
+  """
+  An actor in the cycle detector's still picture (32 bytes; the map
+  of them is keyed by the actor).
+  """
+  // 0: the actor
+  fun actor_of(e: USize): USize => _Hoof.load64(e)
+  fun set_actor_of(e: USize, v: USize) => _Hoof.store64(e, v)
+  // 8: the counts its holders hold, added up
+  fun held(e: USize): USize => _Hoof.load64(e + 8)
+  fun set_held(e: USize, v: USize) => _Hoof.store64(e + 8, v)
+  // 16: reached from a root?
+  fun reached(e: USize): USize => _Hoof.load64(e + 16)
+  fun set_reached(e: USize, v: USize) => _Hoof.store64(e + 16, v)
+  // 24: the next on the work list, or the garbage list
+  fun link(e: USize): USize => _Hoof.load64(e + 24)
+  fun set_link(e: USize, v: USize) => _Hoof.store64(e + 24, v)
+
 primitive _Cycle
-  fun list(): USize => _Sched.block() + 488   // every actor (a list)
-  fun _last(): USize => _Sched.block() + 480  // when it last looked (ns)
+  fun list(): USize => _SchedBlock.every_actor_at(_Sched.block())
+  fun _last(): USize => _SchedBlock.cycle_last_at(_Sched.block())
 
   fun note(a: USize) => _Sched.note(list(), a)
 
@@ -41,8 +59,8 @@ primitive _Cycle
 
   fun _due(): Bool =>
     let o = _Options.block()
-    if (o != 0) and (_Hoof.load8(o + 41) != 0) then return false end
-    let ms = if o == 0 then USize(100) else _Hoof.load32(o + 16).usize() end
+    if (o != 0) and (_Opts.noblock(o) != 0) then return false end
+    let ms = if o == 0 then USize(100) else _Opts.cd_interval(o).usize() end
     let now = _now()
     if (now - _Hoof.load64(_last())) < (ms * 1_000_000) then return false end
     _Hoof.store64(_last(), now)
@@ -56,22 +74,22 @@ primitive _Cycle
     if not _due() then return end
     // The live actors, pruning the collected ones from the list.
     let actors = _Rt.alloc(32)       // a map: actor -> (actor, sum, mark, next)
-    _Hoof.store64(actors, 0); _Hoof.store64(actors + 8, 0)
-    _Hoof.store64(actors + 16, 0); _Hoof.store64(actors + 24, 0)
+    _MapHdr.set_count(actors, 0); _MapHdr.set_size(actors, 0)
+    _MapHdr.set_unused(actors, 0); _MapHdr.set_slots(actors, 0)
     var node = _Hoof.xchg64(list(), 0)
     var keep: USize = 0
     var n: USize = 0
     while node != 0 do
-      let next = _Hoof.load64(node)
-      let a = _Hoof.load64(node + 8)
-      if _Hoof.load64(a + 312) == 0 then
-        _Hoof.store64(node, keep)
+      let next = _Node.next(node)
+      let a = _Node.obj(node)
+      if _Actor.collected(a) == 0 then
+        _Node.set_next(node, keep)
         keep = node
         let e = _Rt.alloc(32)
-        _Hoof.store64(e, a)
-        _Hoof.store64(e + 8, 0)
-        _Hoof.store64(e + 16, 0)
-        _Hoof.store64(e + 24, 0)
+        _CycleEntry.set_actor_of(e, a)
+        _CycleEntry.set_held(e, 0)
+        _CycleEntry.set_reached(e, 0)
+        _CycleEntry.set_link(e, 0)
         _GcMap.put(actors, e)
         n = n + 1
       else
@@ -98,7 +116,7 @@ primitive _Cycle
     while true do
       let e = _GcMap.next(actors, ip)
       if e == 0 then break end
-      _each_ref(_Hoof.load64(e), actors, false, 0)
+      _each_ref(_CycleEntry.actor_of(e), actors, false, 0)
     end
     // The roots, then what they reach.
     var work: USize = 0
@@ -106,19 +124,19 @@ primitive _Cycle
     while true do
       let e = _GcMap.next(actors, ip)
       if e == 0 then break end
-      let a = _Hoof.load64(e)
-      if (_Hoof.load64(a + 224) != _Hoof.load64(e + 8))
-        or (_Hoof.load64(a + 304) != 0)
+      let a = _CycleEntry.actor_of(e)
+      if (_Actor.rc(a) != _CycleEntry.held(e))
+        or (_Actor.pinned(a) != 0)
       then
-        _Hoof.store64(e + 16, 1)
-        _Hoof.store64(e + 24, work)
+        _CycleEntry.set_reached(e, 1)
+        _CycleEntry.set_link(e, work)
         work = e
       end
     end
     while work != 0 do
       let e = work
-      work = _Hoof.load64(e + 24)
-      work = _each_ref(_Hoof.load64(e), actors, true, work)
+      work = _CycleEntry.link(e)
+      work = _each_ref(_CycleEntry.actor_of(e), actors, true, work)
     end
     // The garbage: marked collected first, so that messages between them
     // are dropped; then every finaliser; then what each holds goes back.
@@ -127,29 +145,29 @@ primitive _Cycle
     while true do
       let e = _GcMap.next(actors, ip)
       if e == 0 then break end
-      if _Hoof.load64(e + 16) == 0 then
-        _Hoof.store64(_Hoof.load64(e) + 312, 1)
-        _Hoof.store64(e + 24, garbage)
+      if _CycleEntry.reached(e) == 0 then
+        _Hoof.store64(_CycleEntry.actor_of(e) + 312, 1)
+        _CycleEntry.set_link(e, garbage)
         garbage = e
       end
     end
-    let cur = _Hoof.load64(c + 8)
+    let cur = _Ctx.running(c)
     var g = garbage
     while g != 0 do
-      let a = _Hoof.load64(g)
-      _Hoof.store64(c + 8, a)
-      let fin = _Hoof.load64(_Hoof.load64(a) + 88)
+      let a = _CycleEntry.actor_of(g)
+      _Ctx.set_running(c, a)
+      let fin = _Desc.final(_Hoof.load64(a))
       if fin != 0 then _Hoof.call2(fin, a, 0) end
-      g = _Hoof.load64(g + 24)
+      g = _CycleEntry.link(g)
     end
     g = garbage
     while g != 0 do
-      let a = _Hoof.load64(g)
-      _Hoof.store64(c + 8, a)
+      let a = _CycleEntry.actor_of(g)
+      _Ctx.set_running(c, a)
       _Gc.reap_rest(c, a)
-      g = _Hoof.load64(g + 24)
+      g = _CycleEntry.link(g)
     end
-    _Hoof.store64(c + 8, cur)
+    _Ctx.set_running(c, cur)
     _Rt.free(ip)
     _GcMap.destroy(actors, false)
     _Rt.free(actors)
@@ -165,18 +183,18 @@ primitive _Cycle
     while true do
       let r = _GcMap.next(_Gc.foreign(h), ip)
       if r == 0 then break end
-      let e = _GcMap.get(actors, _Hoof.load64(r))
+      let e = _GcMap.get(actors, _ARef.target(r))
       if e == 0 then continue end
       if mark then
-        if (_Hoof.load64(e + 16) == 0)
-          and ((_Hoof.load64(r + 8) != 0) or (_GcMap.size(r + 24) != 0))
+        if (_CycleEntry.reached(e) == 0)
+          and ((_ARef.rc(r) != 0) or (_GcMap.size(_ARef.objects_at(r)) != 0))
         then
-          _Hoof.store64(e + 16, 1)
-          _Hoof.store64(e + 24, work)
+          _CycleEntry.set_reached(e, 1)
+          _CycleEntry.set_link(e, work)
           work = e
         end
       else
-        _Hoof.store64(e + 8, _Hoof.load64(e + 8) + _Hoof.load64(r + 8))
+        _CycleEntry.set_held(e, _CycleEntry.held(e) + _ARef.rc(r))
       end
     end
     _Rt.free(ip)

@@ -28,6 +28,94 @@ use @ftruncate[I32](fd: I32, len: I64)
 use @readdir[USize](dir: USize)
 use @strlen[USize](s: USize)
 
+primitive _Stat
+  """
+  A struct stat, the C library's: Linux on x86_64 and on aarch64 (whose
+  mode, links, owner and group are elsewhere), and FreeBSD (12 on).
+  """
+  fun dev(st: USize): USize => _Hoof.load64(st)
+  fun ino(st: USize): USize => _Hoof.load64(st + 8)
+  fun nlink(st: USize): USize =>
+    ifdef linux and arm then _Hoof.load32(st + 20).usize()
+    else _Hoof.load64(st + 16) end
+  fun mode(st: USize): U32 =>
+    ifdef freebsd then _Hoof.load32(st + 24) and 0xFFFF       // a u16
+    elseif arm then _Hoof.load32(st + 16)
+    else _Hoof.load32(st + 24) end
+  fun uid(st: USize): U32 =>
+    ifdef linux and arm then _Hoof.load32(st + 24)
+    else _Hoof.load32(st + 28) end
+  fun gid(st: USize): U32 =>
+    ifdef linux and arm then _Hoof.load32(st + 28)
+    else _Hoof.load32(st + 32) end
+  fun size(st: USize): USize =>
+    ifdef freebsd then _Hoof.load64(st + 112) else _Hoof.load64(st + 48) end
+  // The times: seconds, then nanoseconds 8 bytes on.
+  fun atime_at(st: USize): USize => ifdef freebsd then st + 48 else st + 72 end
+  fun mtime_at(st: USize): USize => ifdef freebsd then st + 64 else st + 88 end
+  fun ctime_at(st: USize): USize => ifdef freebsd then st + 80 else st + 104 end
+
+primitive _FileInfo
+  """
+  The files package's FileInfo, which the runtime fills in (its fields
+  from byte 8, in the class's order).
+  """
+  // 16: its FileMode (bools from byte 8: setuid, setgid, sticky, then owner,
+  //   group and others read, write, exec)
+  fun mode(info: USize): USize => _Hoof.load64(info + 16)
+  fun set_mode(info: USize, v: USize) => _Hoof.store64(info + 16, v)
+  // 24: hard links
+  fun hard_links(info: USize): U32 => _Hoof.load32(info + 24)
+  fun set_hard_links(info: USize, v: U32) => _Hoof.store32(info + 24, v)
+  // 32: device
+  fun device(info: USize): USize => _Hoof.load64(info + 32)
+  fun set_device(info: USize, v: USize) => _Hoof.store64(info + 32, v)
+  // 40: inode
+  fun inode(info: USize): USize => _Hoof.load64(info + 40)
+  fun set_inode(info: USize, v: USize) => _Hoof.store64(info + 40, v)
+  // 48: owner
+  fun uid(info: USize): U32 => _Hoof.load32(info + 48)
+  fun set_uid(info: USize, v: U32) => _Hoof.store32(info + 48, v)
+  // 52: group
+  fun gid(info: USize): U32 => _Hoof.load32(info + 52)
+  fun set_gid(info: USize, v: U32) => _Hoof.store32(info + 52, v)
+  // 56: size
+  fun size(info: USize): USize => _Hoof.load64(info + 56)
+  fun set_size(info: USize, v: USize) => _Hoof.store64(info + 56, v)
+  // 64: accessed: seconds
+  fun access_s(info: USize): USize => _Hoof.load64(info + 64)
+  fun set_access_s(info: USize, v: USize) => _Hoof.store64(info + 64, v)
+  // 72: nanoseconds
+  fun access_ns(info: USize): USize => _Hoof.load64(info + 72)
+  fun set_access_ns(info: USize, v: USize) => _Hoof.store64(info + 72, v)
+  // 80: modified: seconds
+  fun modified_s(info: USize): USize => _Hoof.load64(info + 80)
+  fun set_modified_s(info: USize, v: USize) => _Hoof.store64(info + 80, v)
+  // 88: nanoseconds
+  fun modified_ns(info: USize): USize => _Hoof.load64(info + 88)
+  fun set_modified_ns(info: USize, v: USize) => _Hoof.store64(info + 88, v)
+  // 96: changed: seconds
+  fun change_s(info: USize): USize => _Hoof.load64(info + 96)
+  fun set_change_s(info: USize, v: USize) => _Hoof.store64(info + 96, v)
+  // 104: nanoseconds
+  fun change_ns(info: USize): USize => _Hoof.load64(info + 104)
+  fun set_change_ns(info: USize, v: USize) => _Hoof.store64(info + 104, v)
+  // 112: a regular file?
+  fun file(info: USize): U8 => _Hoof.load8(info + 112)
+  fun set_file(info: USize, v: U8) => _Hoof.store8(info + 112, v)
+  // 113: a directory?
+  fun directory(info: USize): U8 => _Hoof.load8(info + 113)
+  fun set_directory(info: USize, v: U8) => _Hoof.store8(info + 113, v)
+  // 114: a pipe?
+  fun pipe(info: USize): U8 => _Hoof.load8(info + 114)
+  fun set_pipe(info: USize, v: U8) => _Hoof.store8(info + 114, v)
+  // 115: a symbolic link?
+  fun symlink(info: USize): U8 => _Hoof.load8(info + 115)
+  fun set_symlink(info: USize, v: U8) => _Hoof.store8(info + 115, v)
+  // 116: a broken link?
+  fun broken(info: USize): U8 => _Hoof.load8(info + 116)
+  fun set_broken(info: USize, v: U8) => _Hoof.store8(info + 116, v)
+
 primitive _Files
   fun ftruncate(fd: I32, len: I64): I32 => @ftruncate(fd, len)
 
@@ -52,45 +140,33 @@ primitive _Files
     end
     0
 
-  fun _mode(st: USize): U32 =>
-    ifdef freebsd then _Hoof.load32(st + 24) and 0xFFFF
-    else _Hoof.load32(st + 24) end
+  fun _mode(st: USize): U32 => _Stat.mode(st)
 
   fun _type(info: USize, st: USize) =>
     let m = _mode(st) and 0xF000
-    _Hoof.store8(info + 112, if m == 0x8000 then 1 else 0 end)   // S_IFREG
-    _Hoof.store8(info + 113, if m == 0x4000 then 1 else 0 end)   // S_IFDIR
-    _Hoof.store8(info + 114, if m == 0x1000 then 1 else 0 end)   // S_IFIFO
+    _FileInfo.set_file(info, if m == 0x8000 then 1 else 0 end)   // S_IFREG
+    _FileInfo.set_directory(info, if m == 0x4000 then 1 else 0 end)   // S_IFDIR
+    _FileInfo.set_pipe(info, if m == 0x1000 then 1 else 0 end)   // S_IFIFO
 
   fun fill(info: USize, st: USize) =>
     """unix_stat: a FileInfo from a struct stat."""
-    _Hoof.store32(info + 24, _Hoof.load64(st + 16).u32())
-    _Hoof.store64(info + 32, _Hoof.load64(st))
-    _Hoof.store64(info + 40, _Hoof.load64(st + 8))
-    _Hoof.store32(info + 48, _Hoof.load32(st + 28))
-    _Hoof.store32(info + 52, _Hoof.load32(st + 32))
-    ifdef freebsd then
-      _Hoof.store64(info + 56, _Hoof.load64(st + 112))
-      _Hoof.store64(info + 64, _Hoof.load64(st + 48))
-      _Hoof.store64(info + 72, _Hoof.load64(st + 56))
-      _Hoof.store64(info + 80, _Hoof.load64(st + 64))
-      _Hoof.store64(info + 88, _Hoof.load64(st + 72))
-      _Hoof.store64(info + 96, _Hoof.load64(st + 80))
-      _Hoof.store64(info + 104, _Hoof.load64(st + 88))
-    else
-      _Hoof.store64(info + 56, _Hoof.load64(st + 48))
-      _Hoof.store64(info + 64, _Hoof.load64(st + 72))
-      _Hoof.store64(info + 72, _Hoof.load64(st + 80))
-      _Hoof.store64(info + 80, _Hoof.load64(st + 88))
-      _Hoof.store64(info + 88, _Hoof.load64(st + 96))
-      _Hoof.store64(info + 96, _Hoof.load64(st + 104))
-      _Hoof.store64(info + 104, _Hoof.load64(st + 112))
-    end
+    _FileInfo.set_hard_links(info, _Stat.nlink(st).u32())
+    _FileInfo.set_device(info, _Stat.dev(st))
+    _FileInfo.set_inode(info, _Stat.ino(st))
+    _FileInfo.set_uid(info, _Stat.uid(st))
+    _FileInfo.set_gid(info, _Stat.gid(st))
+    _FileInfo.set_size(info, _Stat.size(st))
+    _FileInfo.set_access_s(info, _Hoof.load64(_Stat.atime_at(st)))
+    _FileInfo.set_access_ns(info, _Hoof.load64(_Stat.atime_at(st) + 8))
+    _FileInfo.set_modified_s(info, _Hoof.load64(_Stat.mtime_at(st)))
+    _FileInfo.set_modified_ns(info, _Hoof.load64(_Stat.mtime_at(st) + 8))
+    _FileInfo.set_change_s(info, _Hoof.load64(_Stat.ctime_at(st)))
+    _FileInfo.set_change_ns(info, _Hoof.load64(_Stat.ctime_at(st) + 8))
     _type(info, st)
     let m = _mode(st)
-    _Hoof.store8(info + 115, if (m and 0xF000) == 0xA000 then 1 else 0 end)
-    _Hoof.store8(info + 116, 0)
-    let mode = _Hoof.load64(info + 16)
+    _FileInfo.set_symlink(info, if (m and 0xF000) == 0xA000 then 1 else 0 end)
+    _FileInfo.set_broken(info, 0)
+    let mode = _FileInfo.mode(info)
     if mode != 0 then
       var bit: U32 = 0x800          // S_ISUID, then down to S_IXOTH
       var off: USize = 8
@@ -104,8 +180,8 @@ primitive _Files
   fun symlink(info: USize, ok: Bool, st: USize) =>
     """unix_symlink: a broken link, or its target's type."""
     if not ok then
-      _Hoof.store8(info + 116, 1)
-      _Hoof.store64(info + 56, 0)
+      _FileInfo.set_broken(info, 1)
+      _FileInfo.set_size(info, 0)
     else
       _type(info, st)
     end
@@ -115,7 +191,9 @@ primitive _Files
     let r = @lstat(path, st) == 0
     if r then
       fill(info, st)
-      if _Hoof.load8(info + 115) != 0 then symlink(info, @stat(path, st) == 0, st) end
+      if _FileInfo.symlink(info) != 0 then
+        symlink(info, @stat(path, st) == 0, st)
+      end
     end
     @free(st)
     r
@@ -133,7 +211,7 @@ primitive _Files
     let r = @fstatat(fd, path, st, nofollow) == 0
     if r then
       fill(info, st)
-      if _Hoof.load8(info + 115) != 0 then
+      if _FileInfo.symlink(info) != 0 then
         symlink(info, @fstatat(fd, path, st, 0) == 0, st)
       end
     end

@@ -13,9 +13,9 @@ byte 232, the actors it knows of at 264, its heap's next collection at
 primitive _GcHooks
   fun raw_cast(p: USize): USize => p
 
-  fun gc_local(a: USize): USize => a + 232
-  fun gc_foreign(a: USize): USize => a + 264
-  fun gc_heap_next_gc(a: USize): USize => _Hoof.load64(a + 192)
+  fun gc_local(a: USize): USize => _Actor.local_at(a)
+  fun gc_foreign(a: USize): USize => _Actor.foreign_at(a)
+  fun gc_heap_next_gc(a: USize): USize => _Actor.heap_next_gc(a)
 
   fun objectmap_size(map: USize): USize => _GcMap.size(map)
 
@@ -23,18 +23,18 @@ primitive _GcHooks
 
   fun objectmap_has_object_rc(map: USize, p: USize, rc: USize): Bool =>
     let o = _GcMap.get(map, p)
-    (o != 0) and (_Hoof.load64(o + 8) == rc)
+    (o != 0) and (_Obj.rc(o) == rc)
 
   fun objectmap_is_immutable(map: USize, p: USize): Bool =>
     let o = _GcMap.get(map, p)
-    (o != 0) and (_Hoof.load8(o + 22) != 0)
+    (o != 0) and (_Obj.imm(o) != 0)
 
   fun gc_local_snapshot(a: USize): USize =>
     """A copy of the a's local object map, entries and all."""
     let copy = _Rt.alloc(32)
     let i = _Rt.alloc(8)
     _Hoof.store64(i, USize.max_value())
-    var o = _GcMap.next(a + 232, i)
+    var o = _GcMap.next(_Actor.local_at(a), i)
     while o != 0 do
       let c = _Rt.alloc(32)
       var k: USize = 0
@@ -43,7 +43,7 @@ primitive _GcHooks
         k = k + 8
       end
       _GcMap.put(copy, c)
-      o = _GcMap.next(a + 232, i)
+      o = _GcMap.next(_Actor.local_at(a), i)
     end
     _Rt.free(i)
     copy
@@ -56,11 +56,11 @@ primitive _GcHooks
     """Does any a this one knows of have p among its objects?"""
     let i = _Rt.alloc(8)
     _Hoof.store64(i, USize.max_value())
-    var r = _GcMap.next(a + 264, i)
+    var r = _GcMap.next(_Actor.foreign_at(a), i)
     var found = false
     while (r != 0) and not found do
       found = _GcMap.get(r + 24, p) != 0
-      r = _GcMap.next(a + 264, i)
+      r = _GcMap.next(_Actor.foreign_at(a), i)
     end
     _Rt.free(i)
     found
@@ -70,4 +70,4 @@ primitive _GcHooks
 
   fun actormap_actor_rc(map: USize, target: USize): USize =>
     let r = _GcMap.get(map, target)
-    if r == 0 then USize.max_value() else _Hoof.load64(r + 8) end
+    if r == 0 then USize.max_value() else _ARef.rc(r) end
