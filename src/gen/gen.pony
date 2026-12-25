@@ -120,8 +120,13 @@ class Gen
     end
     match Types.lit(t)
     | let n: TNominal =>
-      var s: String = if n.ent.pkg.is_builtin or (try prog.main as Package
-        is n.ent.pkg else false end) then n.ent.name
+      // builtin's and the main package's types by name alone, unless
+      // the main package has a private type of a builtin one's name.
+      let bare = n.ent.pkg.is_builtin or ((try prog.main as Package
+        is n.ent.pkg else false end) and not (n.ent.name.at("_")
+        and (try (prog.builtin as Package).types.contains(n.ent.name)
+          else false end)))
+      var s: String = if bare then n.ent.name
         else n.ent.pkg.name + "." + n.ent.name end
       if n.ent.anon_id > 0 then s = s + "$" + n.ent.anon_id.string() end
       if n.args.size() > 0 then

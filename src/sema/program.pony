@@ -534,8 +534,10 @@ class Program
         end
       end
     end
+    // builtin's own types, _Name, are private to it as any package's.
     match builtin
-    | let b: Package => try return b.types(name)? end
+    | let b: Package if (modl.pkg is b) or (not name.at("_")) =>
+      try return b.types(name)? end
     end
     None
 

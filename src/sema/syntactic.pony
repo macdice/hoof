@@ -54,7 +54,10 @@ primitive SyntaxChecks
     if not e.pkg.is_builtin then
       match prog.builtin
       | let b: Package =>
-        if b.types.contains(e.name) and (e.anon_id == 0) then
+        // (A builtin type of its own, _Name, is out of sight.)
+        if b.types.contains(e.name) and (e.anon_id == 0)
+          and (not e.name.at("_"))
+        then
           prog.err(e.node, "type name clashes with builtin type")
         end
       end
