@@ -1,4 +1,4 @@
-# hoof's tests: built with no Pony compiler (POSIX awk and cc), then
+# hoof's tests: built with no Pony compiler (hawk: POSIX awk and cc), then
 # built by itself (the same binary, byte for byte), then tested.
 name: ci
 
@@ -24,8 +24,8 @@ jobs:
           files="$(find src -name '*.pony' | sort) $(ls packages/collections/*.pony | grep -v _test)
             boot/lib/files/files.pony boot/lib/time/time.pony"
           for a in mawk original-awk /tmp/gawk-posix /tmp/busybox-awk; do
-            LC_ALL=C $a -f boot/pony2c.awk boot/rt.c $files > /tmp/hoof0-$(basename $a).c
-            cmp /tmp/hoof0-mawk.c /tmp/hoof0-$(basename $a).c
+            LC_ALL=C $a -f boot/pony2c.awk boot/rt.c $files > /tmp/hawk-$(basename $a).c
+            cmp /tmp/hawk-mawk.c /tmp/hawk-$(basename $a).c
             echo "$a: same C"
           done
       - run: boot/run-tests mawk
@@ -34,8 +34,17 @@ jobs:
       - run: boot/run-tests /tmp/busybox-awk
       - name: The run tests, collecting at every allocation
         run: PONY2C_GC_MIN=0 boot/run-tests mawk
+      - name: On failure, the work directories
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: awks-logs
+          path: |
+            /tmp/hawk-*.c
+            /tmp/pony2c-tests
+          if-no-files-found: ignore
 
-  # build.sh with no compiler: awk, then hoof0 compiles hoof.
+  # build.sh with no compiler: hawk (hoof in C, by awk) compiles hoof.
   bootstrap:
     runs-on: ubuntu-latest
     steps:
@@ -49,6 +58,15 @@ jobs:
         with:
           name: hoof
           path: build/hoof
+      - name: On failure, the work directories
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bootstrap-logs
+          path: |
+            build/boot/hawk.c
+            /tmp/hoof-self
+          if-no-files-found: ignore
 
   test:
     needs: bootstrap
@@ -66,6 +84,18 @@ jobs:
       - run: ./run-rules
       - run: MIN=1794 tools/conformance
       - run: tools/full-programs exe
+      - name: On failure, the work directories
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: |
+            /tmp/hoof-tests
+            /tmp/hoof-rules
+            /tmp/hoof-conformance.*
+            /tmp/hoof-fp.*
+            /tmp/hoof-fp-work.*
+          if-no-files-found: ignore
 
   aarch64:
     needs: bootstrap
@@ -79,3 +109,12 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
       - run: chmod +x build/hoof && tools/fetch-packages
       - run: tools/full-programs a64
+      - name: On failure, the work directories
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aarch64-logs
+          path: |
+            /tmp/hoof-fp.*
+            /tmp/hoof-fp-work.*
+          if-no-files-found: ignore

@@ -1051,7 +1051,7 @@ static uint64_t fnv(const char *p, size_t n) {
 }
 
 /* Hashes as hoof's runtime and ponyc's builtin give them, so that what
-   hoof0 iterates over comes in the same order: strings by FNV-1a,
+   hawk iterates over comes in the same order: strings by FNV-1a,
    integers by Real.hash64's mixing (128 bits folded first), floats by
    their bits, objects by address. */
 static uint64_t mix64(uint64_t x) {

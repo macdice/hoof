@@ -142,25 +142,26 @@ library), the Pony standard library, and the first time something to
 build it with:
 
 ```
-./build.sh                    # a hoof built before (build/hoof), else awk
-HOOF_BOOT=awk ./build.sh      # with no Pony compiler: POSIX awk and cc
+./build.sh                    # a hoof built before (build/hoof), else hawk
+HOOF_BOOT=hawk ./build.sh     # with no Pony compiler: POSIX awk and cc
 HOOF_BOOT=ponyc ./build.sh    # with ponyc 0.78.2
 HOOF_BOOT=/path/to/hoof ./build.sh
 ```
 
-`HOOF_BOOT` is ponyc, awk, or any command that takes hoof's arguments
+`HOOF_BOOT` is ponyc, hawk, or any command that takes hoof's arguments
 (`-o OUT PACKAGE`): another hoof, or an interpreter running hoof's
 sources (Shanks, schanks).  A hoof built by hoof builds the same hoof
 again, byte for byte (`STAGE3=1 tools/self-host` checks).  When a change
 breaks build/hoof itself, build it once with another compiler
 (`HOOF_BOOT=ponyc`).
 
-With awk, `boot/bootstrap.sh` translates hoof's sources to C with
-`boot/pony2c.awk` (POSIX awk: untyped, generics erased but type
-arguments kept at run time, a small runtime in `boot/rt.c` with a
-mark-sweep collector in `boot/gc.c`, and the bits of `files` and `time`
-hoof uses in `boot/lib`), compiles that, and has the result compile
-hoof: the same hoof, byte for byte, in about six minutes and 5 GB.
+hawk, the hoof/awk bootstrapper (`boot/bootstrap.sh`), translates hoof's
+sources to C with `boot/pony2c.awk` (POSIX awk: untyped, generics erased
+but type arguments kept at run time, a small runtime in `boot/rt.c` with
+a mark-sweep collector in `boot/gc.c`, and the bits of `files` and
+`time` hoof uses in `boot/lib`), compiles that, and has the result
+compile hoof: the same hoof, byte for byte, in about six minutes and
+5 GB.
 `boot/run-tests` runs the run tests the translator handles.
 
 The standard library is ponyc 0.78.2's `packages/` (BSD 2-clause).

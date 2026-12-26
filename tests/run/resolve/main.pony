@@ -19,9 +19,11 @@ actor Main
     Listen(TCPListenAuth(env.root), TCPConnectAuth(env.root), env.out)
 
   fun show(what: String, addrs: Array[NetAddress] val) =>
-    // Distinct names (libcs differ in how many socket types they list).
+    // Distinct IPv4 names: libcs differ in how many socket types they
+    // list, and hosts in whether localhost is ::1 too.
     let seen = Array[String]
     for a in addrs.values() do
+      if not a.ip4() then continue end
       try
         (let h, let s) = a.name()?
         let n: String = h + " port " + s

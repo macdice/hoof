@@ -25,7 +25,10 @@ for t in tests/run/*/; do
   tflags=""; [ -f $t/flags ] && tflags=$(cat $t/flags)
   $use --emit exe --builtin $pkgs/builtin $tflags -o $w/$n $t > $w/$n.log 2>&1 || { echo "FAIL $n (compile)"; fail=1; continue; }
   if [ -f $t/input ]; then timeout 20 $w/$n < $t/input > $w/$n.out 2>&1; else timeout 20 $w/$n < /dev/null > $w/$n.out 2>&1; fi
-  if ! cmp -s $t/expected $w/$n.out; then echo "FAIL $n (output differs)"; fail=1; continue; fi
+  if ! cmp -s $t/expected $w/$n.out; then
+    echo "FAIL $n (output differs)"; diff $t/expected $w/$n.out | head -10 | sed 's/^/    /'
+    fail=1; continue
+  fi
   echo "ok   $n (compiled by $use)"
 done
 exit ${fail:-0}
