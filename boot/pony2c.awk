@@ -49,7 +49,7 @@ BEGIN {
   BTYPE["String"] = "C_STRING"; BTYPE["Array"] = "C_ARRAY"
   for (k in NUM) BTYPE[k] = NUM[k]
   # Methods the runtime calls on objects, so every program has them.
-  split("add sub mul div rem mod eq ne lt le gt ge string neg op_not op_and op_or op_xor shl shr has_next next create apply update", a, " ")
+  split("add sub mul div rem mod eq ne lt le gt ge string neg op_not op_and op_or op_xor shl shr has_next next create apply update dispose", a, " ")
   for (i in a) CALLED[a[i]] = 1
   for (i = 1; i < 256; i++) ORD[sprintf("%c", i)] = i
   # A NUL byte, inside the translator: some awks' strings can't hold one.

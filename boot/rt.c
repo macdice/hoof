@@ -461,6 +461,7 @@ static Str *S(V v) {
 }
 
 static uint32_t utf8at(Str *s, size_t i, int *len);
+static int is_str(V v);
 
 static void sreserve(Str *s, size_t n) {
   if (n + 1 <= s->cap)
@@ -777,9 +778,17 @@ V B_size(V self, int n, V *a) {
 
 V B_append(V self, int n, V *a) {
   (void)n;
-  if (self.v.o->cls == C_STRING) {
+  if (self.v.o->cls == C_STRING && is_str(a[0])) {
     Str *y = S(a[0]);
     sappend(S(self), y->s, y->len);
+    return NONE;
+  }
+  if (self.v.o->cls == C_STRING) {   /* bytes from an Array[U8] */
+    Arr *y = A(a[0]);
+    for (size_t i = 0; i < y->len; i++) {
+      char c = (char)W(y->a[i]);
+      sappend(S(self), &c, 1);
+    }
     return NONE;
   }
   Arr *x = A(self), *y = A(a[0]);
@@ -946,6 +955,27 @@ V B_setfield(V self, const char *name, V v) {
   fprintf(stderr, "pony2c runtime: no field %s in %s to set\n", name,
           rt_name(self));
   exit(3);
+}
+
+/* env.input(notify, chunk): all of stdin, now, to notify.apply in
+   chunks of bytes, then notify.dispose(). */
+V M_dispose(V, int, V *);
+V B_input(V self, int n, V *a) {
+  size_t chunk = n > 1 && a[1].t != T_UNSET ? (size_t)W(a[1]) : 32;
+  if (chunk == 0 || chunk > 65536)
+    chunk = 65536;
+  char *b = xbytes(chunk);
+  ssize_t k;
+  (void)self;
+  while ((k = read(0, b, chunk)) > 0) {
+    V arr = rt_array(0, NULL);
+    for (ssize_t i = 0; i < k; i++) {
+      V c = norm(T_U8, (unsigned char)b[i]);
+      B_push(arr, 1, &c);
+    }
+    M_apply(a[0], 1, &arr);
+  }
+  return M_dispose(a[0], 0, NULL);
 }
 
 /* ---- Behaviours ---- */

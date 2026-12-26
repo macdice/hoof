@@ -41,7 +41,11 @@ this note only says how hoof uses it.
 
 The tools are built by hoof itself with `--unchecked` (proto-pony: no
 type checking, so a type mistake is a crash rather than an error).
-`make rules` regenerates; `./run-rules` checks it all.
+`make rules` regenerates; `./run-rules` checks it all.  Being plain
+Pony, they build with any Pony compiler: ponyc, or hawk's translator
+(`boot/pony2c.awk`, with `src/rules`, `src/sexp`, `src/syntax` and
+collections) for regenerating the rules with no Pony compiler at all;
+each gives the same `cap_rules.pony` (the CI checks hawk's).
 
 ## The host file
 

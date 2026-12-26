@@ -34,6 +34,14 @@ jobs:
       - run: boot/run-tests /tmp/busybox-awk
       - name: The run tests, collecting at every allocation
         run: PONY2C_GC_MIN=0 boot/run-tests mawk
+      - name: The proto-pony rule converter through hawk's translator
+        run: |
+          files="tools/rules2pony/main.pony $(ls src/rules/*.pony src/sexp/*.pony src/syntax/*.pony)
+            $(ls packages/collections/*.pony | grep -v _test) boot/lib/files/files.pony boot/lib/time/time.pony"
+          LC_ALL=C mawk -f boot/pony2c.awk boot/rt.c $files > /tmp/rules2pony.c
+          cc -O2 -w -Iboot -o /tmp/rules2pony /tmp/rules2pony.c boot/rt.c boot/gc.c -lm
+          cat rules/hoof.host spec/pony-0.78.2/pony-0.78.2.rules | /tmp/rules2pony > /tmp/cap_rules.pony
+          cmp /tmp/cap_rules.pony src/sema/cap_rules.pony
       - name: On failure, the work directories
         if: failure()
         uses: actions/upload-artifact@v4
