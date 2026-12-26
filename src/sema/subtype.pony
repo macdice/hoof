@@ -34,6 +34,15 @@ primitive Subtype
       end
       false
     | (let l: TLit, let p: TParam) => true
+    | (let x: TArrow, _)
+      if match Types.lit(x.right) | let _: TUnion => true else false end
+    =>
+      // X->(A | B) is X->A | X->B, so each alternative on its own.
+      let ts = Array[Type]
+      match Types.lit(x.right)
+      | let u: TUnion => for m in u.types.values() do ts.push(TArrow(x.left, m)) end
+      end
+      is_sub(prog, TUnion(ts), b, caps)
     | (let x: TUnion, _) =>
       for m in x.types.values() do
         if not is_sub(prog, m, b, caps) then return false end
