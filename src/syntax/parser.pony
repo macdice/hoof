@@ -3,7 +3,7 @@ class Parser
   A recursive-descent parser for Pony, following ponyc's grammar
   (src/libponyc/ast/parser.c).  Each `_rule` method parses one grammar
   rule and returns its node; absent optional parts become `none` nodes so
-  that every node kind has a fixed shape (see README.md, "Syntax trees").
+  that every node kind has a fixed shape (`hoof --ast` prints them).
 
   Newlines matter in three places, as in ponyc: a `(` or `[` that starts a
   line is never a call or type arguments, and a `-` that starts a line is
