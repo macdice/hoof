@@ -1,14 +1,16 @@
 #!/bin/sh
 # Build hoof (build/hoof) with some Pony compiler: HOOF_BOOT if set, else
 # a hoof built before (build/hoof itself), else ponyc from PATH.
-# HOOF_BOOT is either ponyc or a command taking hoof's arguments
-# (`-o OUT PACKAGE`): another hoof, or an interpreter running hoof's
-# sources.  First the standard library, if it isn't here yet.
+# HOOF_BOOT is either ponyc, awk (no Pony compiler at all: hoof
+# translated to C, boot/bootstrap.sh), or a command taking hoof's
+# arguments (`-o OUT PACKAGE`): another hoof, or an interpreter running
+# hoof's sources.  First the standard library, if it isn't here yet.
 set -e
 cd "$(dirname "$0")"
 tools/fetch-packages
 mkdir -p build
 boot=${HOOF_BOOT:-}
+if [ "$boot" = awk ]; then exec boot/bootstrap.sh; fi
 if [ -z "$boot" ]; then
   if [ -x build/hoof ]; then boot=build/hoof
   elif command -v ponyc > /dev/null; then boot=ponyc

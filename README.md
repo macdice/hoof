@@ -133,20 +133,30 @@ hoof's own sources are checked by hoof against the same packages
 ## Building
 
 hoof needs a C compiler driver (`cc`: the assembler, linker and C
-library), the Pony standard library, and some Pony compiler to build it
-with the first time:
+library), the Pony standard library, and the first time something to
+build it with:
 
 ```
 ./build.sh                    # a hoof built before (build/hoof), else ponyc
 HOOF_BOOT=ponyc ./build.sh    # with ponyc 0.78.2
+HOOF_BOOT=awk ./build.sh      # with no Pony compiler: POSIX awk and cc
 HOOF_BOOT=/path/to/hoof ./build.sh
 ```
 
-`HOOF_BOOT` is ponyc, or any command that takes hoof's arguments (`-o
-OUT PACKAGE`): another hoof, or an interpreter running hoof's sources
-(Shanks, schanks).  A hoof built by hoof builds the same hoof again,
-byte for byte (`STAGE3=1 tools/self-host` checks).  When a change breaks build/hoof itself, build it once
-with another compiler (`HOOF_BOOT=ponyc`).
+`HOOF_BOOT` is ponyc, awk, or any command that takes hoof's arguments
+(`-o OUT PACKAGE`): another hoof, or an interpreter running hoof's
+sources (Shanks, schanks).  A hoof built by hoof builds the same hoof
+again, byte for byte (`STAGE3=1 tools/self-host` checks).  When a change
+breaks build/hoof itself, build it once with another compiler
+(`HOOF_BOOT=ponyc`).
+
+With awk, `boot/bootstrap.sh` translates hoof's sources to C with
+`boot/pony2c.awk` (POSIX awk: untyped, generics erased, a small runtime
+in `boot/rt.c` and the bits of `files` and `time` hoof uses in
+`boot/lib`), compiles that, and has the result compile hoof, which then
+compiles hoof again: the same hoof, byte for byte, in about six
+minutes.  It wants the Boehm collector's library (libgc) to stay within
+a few GB.  `boot/run-tests` runs the run tests the translator handles.
 
 The standard library is ponyc 0.78.2's `packages/` (BSD 2-clause).
 `build.sh` runs `tools/fetch-packages`, which downloads the release's
