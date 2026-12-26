@@ -10,17 +10,20 @@
 # `as` tests a value against one.  Uses GNU C's statement expressions
 # (gcc, clang and tcc have them).
 #
+# A generic class keeps its type arguments in hidden fields, so a type
+# parameter used as a value (HashMap's H.hash(k)) is the real one, when
+# the arguments were primitives or the creator's own parameters.
+#
 # What erasing types costs (enough for hoof, not for every program):
 # - iftype takes its first branch, and a method's iftype overloads
 #   give way to its first definition;
-# - a type parameter used as a value (HashMap's H.hash(k)) calls the
-#   method on its argument, as HashEq: a MapIs whose keys define eq
-#   would compare them by it;
-# - a match can't tell Array[A] from Array[B];
+# - where a type parameter's value isn't known, H.hash(k) is k.hash(),
+#   as HashEq;
+# - a match can't tell Array[A] from Array[B], and an untyped literal
+#   passes as any number type;
 # - `f.create()` on a field is its type's constructor only for create.
 # Not here: partial application, FFI other than the runtime's FFI_
-# functions, concurrency (behaviours run from one queue).  Its hoof
-# compiles correctly at -O0; its optimiser's output isn't yet right.
+# functions, concurrency (behaviours run from one queue).
 
 BEGIN {
   ntok = 0
@@ -48,7 +51,9 @@ BEGIN {
   # Methods the runtime calls on objects, so every program has them.
   split("add sub mul div rem mod eq ne lt le gt ge string neg op_not op_and op_or op_xor shl shr has_next next create apply update", a, " ")
   for (i in a) CALLED[a[i]] = 1
-  for (i = 0; i < 256; i++) ORD[sprintf("%c", i)] = i
+  for (i = 1; i < 256; i++) ORD[sprintf("%c", i)] = i
+  # A NUL byte, inside the translator: some awks' strings can't hold one.
+  NUL = "\001NUL\001"
   nlab = 0; nanon = 0; ncls = 0; LV = 0
   ARCH = ARCH ? ARCH : "x86_64"
 }
@@ -160,13 +165,13 @@ function unescape(s,   out, i, n, c, d, h) {
     if (d == "n") out = out "\n"
     else if (d == "t") out = out "\t"
     else if (d == "r") out = out "\r"
-    else if (d == "0") out = out "\000"
+    else if (d == "0") out = out NUL
     else if (d == "a") out = out "\007"
     else if (d == "b") out = out "\010"
     else if (d == "f") out = out "\014"
     else if (d == "v") out = out "\013"
     else if (d == "e") out = out "\033"
-    else if (d == "x") { out = out sprintf("%c", hexval(substr(s, i + 1, 2))); i += 2 }
+    else if (d == "x") { out = out byte(hexval(substr(s, i + 1, 2))); i += 2 }
     else if (d == "u") { out = out utf8(hexval(substr(s, i + 1, 4))); i += 4 }
     else if (d == "U") { out = out utf8(hexval(substr(s, i + 1, 6))); i += 6 }
     else out = out d
@@ -180,14 +185,21 @@ function hexval(h,   v, i, c) {
   return v
 }
 
+function byte(c) { return c == 0 ? NUL : sprintf("%c", c) }
+
 function utf8(c) {
-  if (c < 128) return sprintf("%c", c)
+  if (c < 128) return byte(c)
   if (c < 2048) return sprintf("%c%c", 192 + int(c / 64), 128 + c % 64)
   if (c < 65536) return sprintf("%c%c%c", 224 + int(c / 4096), 128 + int(c / 64) % 64, 128 + c % 64)
   return sprintf("%c%c%c%c", 240 + int(c / 262144), 128 + int(c / 4096) % 64, 128 + int(c / 64) % 64, 128 + c % 64)
 }
 
-function charval(s,   v, i) { v = 0; for (i = 1; i <= length(s); i++) v = v * 256 + ORD[substr(s, i, 1)]; return v "" }
+function charval(s,   v, i) {
+  gsub(NUL, "\001", s)   # (then counted as 0 below)
+  v = 0
+  for (i = 1; i <= length(s); i++) v = v * 256 + (substr(s, i, 1) == "\001" ? 0 : ORD[substr(s, i, 1)])
+  return v ""
+}
 
 # ---- Tokens ----
 
@@ -208,16 +220,18 @@ function newl() { return "_t" (++nlab) }
 # ---- Output: C names ----
 
 function cname(s) { gsub(/'/, "_q", s); gsub(/[^A-Za-z0-9_]/, "_", s); return s }
-function cstr(s,   out, i, n, c, o) {
-  out = ""; n = length(s)
+function cstr(s,   out, i, n, c, o, len) {
+  out = ""; n = length(s); len = 0
   for (i = 1; i <= n; i++) {
+    len++
+    if (substr(s, i, length(NUL)) == NUL) { out = out "\\000"; i += length(NUL) - 1; continue }
     c = substr(s, i, 1); o = ORD[c]
     if (c == "\"" || c == "\\") out = out "\\" c
     else if (c == "?") out = out "\\?"
     else if (o >= 32 && o < 127) out = out c
     else out = out sprintf("\\%03o", o)
   }
-  return "rt_str(\"" out "\", " n ")"
+  return "rt_str(\"" out "\", " len ")"
 }
 
 # ---- Parsing ----
@@ -278,14 +292,17 @@ function skip_to_entity() {
   while (!istok("eof") && !istok("<file>") && !(TT[p] == "id" && TN[p] && (TK[p] in ENTITY))) adv()
 }
 
-function alias(   name, t) {
+function alias(   name, t, saved_tp) {
   name = CURPKG "." tok(); adv()
-  typeparams_skip()
+  saved_tp = TP
+  TP = typeparams_skip()
+  ALIASTP[name] = TP
   expect("is")
-  TYNOMQ = ""
+  TYNOMQ = ""; LASTTA = ""
   t = ptype()
   ALIAS[name] = t; KIND[name] = "alias"
-  if (TYNOMQ != "") ALIASNOM[name] = TYNOMQ
+  if (TYNOMQ != "") { ALIASNOM[name] = TYNOMQ; ALIASTA[name] = LASTTA }
+  TP = saved_tp
   if (TT[p] == "str") adv()
 }
 
@@ -304,7 +321,7 @@ function typeparams_skip(   names) {
 }
 
 # class Name[A] is T: its fields, then its methods.
-function entity(   kind, name, saved_tp) {
+function entity(   kind, name, saved_tp, n, tps, i) {
   kind = tok(); adv()
   if (kind == "struct") kind = "class"
   while (tok() in CAP) adv()
@@ -312,6 +329,13 @@ function entity(   kind, name, saved_tp) {
   saved_tp = TP
   TP = typeparams_skip()
   newclass(name, kind)
+  # Its type arguments, at run time: a hidden field for each parameter
+  # (so HashMap's H.hash(k) is HashKey's, HashIs's or HashEq's).
+  if (kind == "class" || kind == "actor") {
+    CLSTP[name] = TP
+    n = split(TP, tps, " ")
+    for (i = 1; i <= n; i++) { TPIDX[name, tps[i]] = NFLD[name]; FIDX[name, "$" tps[i]] = NFLD[name]++ }
+  }
   if (istok("is")) { adv(); provides(name) }
   if (TT[p] == "str") adv()
   members(name)
@@ -344,10 +368,11 @@ function field(cls,   name, k, init, t) {
   adv()
   name = tok(); adv()
   expect(":")
-  TYNOMQ = ""
+  TYNOMQ = ""; LASTTA = ""
   ptype()
   t = TYNUM
   FTYNOM[cls, name] = TYNOMQ
+  FTA[cls, name] = tacode(LASTTA, cls)
   k = NFLD[cls]++
   FIDX[cls, name] = k; FTYPE[cls, name] = t; FNAMES[name] = 1
   FIELDS[cls] = FIELDS[cls] " " name
@@ -460,8 +485,8 @@ function finish_fn(f, pre, body, ret, kind, cls,   code, vl) {
   if (kind == "new") code = code "  " body ";\n  return self;\n}\n"
   else code = code "  return " conv(body, ret) ";\n}\n"
   gsub(/@VL@/, vl, code)
-  FUNCS = FUNCS code "\n"
-  PROTOS = PROTOS "V " f "(V self, int n, V *a);\n"
+  FN[++NFN] = code
+  PR[++NPR] = "V " f "(V self, int n, V *a);"
   leave_fn()
 }
 
@@ -483,7 +508,7 @@ function block_out() {
 function lookup(name, lv,   i, k, r) {
   if (lv < 1) return ""
   for (i = NLOC[lv]; i >= 1; i--) if (LOCN[lv, i] == name) { LOOKT = LOCT[lv, i]; return LOCC[lv, i] }
-  if ((LVCLS[lv], name) in FIDX) { LOOKT = FTYPE[LVCLS[lv], name]; LOOKNOM = FTYNOM[LVCLS[lv], name]; return "SF(" FIDX[LVCLS[lv], name] ")" }
+  if ((LVCLS[lv], name) in FIDX) { LOOKT = FTYPE[LVCLS[lv], name]; LOOKNOM = FTYNOM[LVCLS[lv], name]; LOOKTA = FTA[LVCLS[lv], name]; return "SF(" FIDX[LVCLS[lv], name] ")" }
   if (ANONFN[lv]) return lookup(name, lv - 1)
   if (!LAMBDA[lv]) return ""
   for (i = 1; i <= NCAP[lv]; i++) if (CAPN[lv, i] == name) { LOOKT = ""; return "SF(" (NFLD[LVCLS[lv]] + i - 1) ")" }
@@ -572,16 +597,18 @@ function punary(   k, e) {
 
 # Calls, fields, type arguments and `as` after a term.  A type, still
 # the placeholder @TY:Name@, may be called or have a method called.
-function ppostfix(e,   name, args, k, ty, tyname) {
+function ppostfix(e,   name, args, k, ty, tyname, tav) {
   while (1) {
     tyname = (e ~ /^@TY:[^@ ]+@$/) ? substr(e, 5, length(e) - 5) : ""
+    tav = "NULL"
+    if (tyname ~ /#/) { tav = TACODE[substr(tyname, index(tyname, "#") + 1)]; tyname = substr(tyname, 1, index(tyname, "#") - 1) }
     if (istok(".") || istok(".>")) {
       k = tok(); adv()
       name = tok(); adv()
       if (istok("[") && !TN[p]) skip_typeargs()
       if (tyname != "") {
         args = (istok("(") && !TN[p]) ? pargs(name) : "0, NULL"
-        e = "TYM_" cname(tyname) "__" cname(name) "(" args ")"
+        e = "TYM_" cname(tyname) "__" cname(name) "(" tav ", " args ")"
         TYM[tyname, name] = 1; CALLED[name] = 1
         LVK = ""
         continue
@@ -590,7 +617,7 @@ function ppostfix(e,   name, args, k, ty, tyname) {
         # f.create() on a field: its type's constructor, if it has one
         # (as `_map = _map.create(n)` in a constructor).
         ty = FIELDNOM
-        e = "TYX_" cname(ty) "__" cname(name) "(" e ", " pargs(name) ")"
+        e = "TYX_" cname(ty) "__" cname(name) "(" (FIELDTA == "" ? "NULL" : FIELDTA) ", " e ", " pargs(name) ")"
         TYX[ty, name] = 1; CALLED[name] = 1; TYM[ty, name] = 1
         FIELDNOM = ""; LVK = ""
         continue
@@ -623,7 +650,7 @@ function ppostfix(e,   name, args, k, ty, tyname) {
     }
     if (istok("(") && !TN[p]) {
       if (tyname != "") {
-        e = "TYC_" cname(tyname) "(" pargs("create") ")"
+        e = "TYC_" cname(tyname) "(" tav ", " pargs("create") ")"
         TYC[tyname] = 1
         LVK = ""
         continue
@@ -721,15 +748,39 @@ function call(recv, name, args, chain,   k) {
   return "M_" cname(name) "(" recv ", " args ")"
 }
 
-function skip_typeargs(   saved, savedn) {
+# [A, B]: read past, giving what each is as a token: tp:NAME (a type
+# parameter), nom:PKG.Name (a nominal type) or none.
+function skip_typeargs(   saved, savedn, toks) {
   saved = PROVNAMES; savedn = TYNUM
   expect("[")
-  while (!istok("]")) { ptype(); if (istok(",")) adv() }
+  toks = ""
+  while (!istok("]")) {
+    TYTP = ""; TYNOMQ = ""
+    ptype()
+    toks = toks " " (TYTP != "" ? "tp:" TYTP : TYNOMQ != "" ? "nom:" TYNOMQ : "none")
+    if (istok(",")) adv()
+  }
   adv()
   PROVNAMES = saved; TYNUM = savedn
+  return toks
 }
 
-function pterm(   k, c, t, name, n, i, e, items, kk) {
+# Type argument tokens to C: an array of their values, where a value is
+# known (a primitive, or a type parameter of cls, in its methods).
+function tacode(toks, cls,   n, list, i, c, k, any) {
+  n = split(toks, list, " ")
+  c = ""; any = 0
+  for (i = 1; i <= n; i++) {
+    k = list[i]
+    if (k ~ /^tp:/ && (cls, substr(k, 4)) in TPIDX) { k = "SF(" TPIDX[cls, substr(k, 4)] ")"; any = 1 }
+    else if (k ~ /^nom:/) { k = "@TP:" substr(k, 5) "@"; any = 1 }
+    else k = "NONE"
+    c = c (i > 1 ? ", " : "") k
+  }
+  return any ? "(V[]){" c "}" : "NULL"
+}
+
+function pterm(   k, c, t, name, n, i, e, items, kk, ta) {
   k = tok()
   if (TT[p] == "num") { adv(); return numlit(k) }
   if (TT[p] == "flt") { adv(); gsub(/_/, "", k); return "rt_litf(" k ")" }
@@ -769,13 +820,19 @@ function pterm(   k, c, t, name, n, i, e, items, kk) {
     # A type: a value, called, or a method of it.
     name = k
     if (istok(".") && TK[p + 1] ~ /^[A-Z]/) { adv(); name = tok(); adv() }   # pkg.Type
-    if (istok("[") && !TN[p]) skip_typeargs()
-    if (index(" " TP " ", " " name " ")) return "@TY:_TPARAM@"
-    return "@TY:" qualify(name) "@"
+    ta = ""
+    if (istok("[") && !TN[p]) ta = skip_typeargs()
+    k = ++nta
+    if (index(" " TP " ", " " name " ")) {
+      TACODE[k] = ((LVCLS[LV], name) in TPIDX) ? "(V[]){SF(" TPIDX[LVCLS[LV], name] ")}" : "NULL"
+      return "@TY:_TPARAM#" k "@"
+    }
+    TACODE[k] = tacode(ta, LVCLS[LV])
+    return "@TY:" qualify(name) "#" k "@"
   }
   LOOKNOM = ""
   c = lookup(k, LV)
-  FIELDNOM = LOOKNOM; FIELDNOMX = c
+  FIELDNOM = LOOKNOM; FIELDNOMX = c; FIELDTA = LOOKTA
   if (c != "") {
     LVK = "var"; LVC = c; LVX = c; LVA = c " = " conv("@R@", LOOKT)
     return c
@@ -790,11 +847,29 @@ function pterm(   k, c, t, name, n, i, e, items, kk) {
 function numlit(k,   h) {
   gsub(/_/, "", k)
   if (k ~ /^0[bB]/) k = bin2hex(substr(k, 3))
+  if (k ~ /^[0-9]+$/ && length(k) > 19) k = dec2hex(k)
   if (k ~ /^0[xX]/ && length(k) > 18) {
     h = substr(k, 3)
     return "rt_num(T_LIT, ((u128)0x" substr(h, 1, length(h) - 16) "ULL << 64) | 0x" substr(h, length(h) - 15) "ULL)"
   }
   return "rt_litu(" k "ULL)"
+}
+
+# A decimal too big for C's unsigned long long, in hex (by long
+# division on the digits: awk's numbers are doubles).
+function dec2hex(d,   h, q, r, i, x, digit) {
+  h = ""
+  while (d != "" && d != "0") {
+    q = ""; r = 0
+    for (i = 1; i <= length(d); i++) {
+      x = r * 10 + substr(d, i, 1)
+      digit = int(x / 16); r = x % 16
+      if (q != "" || digit) q = q digit
+    }
+    h = substr("0123456789abcdef", r + 1, 1) h
+    d = q
+  }
+  return "0x" (h == "" ? "0" : h)
 }
 
 function bin2hex(b,   h, i, n, d) {
@@ -840,9 +915,10 @@ function ptuple(   n, items, c, i, k, simple, ta) {
   return c
 }
 
-function parray(   n, c, saved) {
+function parray(   n, c, saved, t) {
   expect("[")
-  if (TT[p] == "id" && tok() == "as") { adv(); ptype(); expect(":") }
+  t = ""
+  if (TT[p] == "id" && tok() == "as") { adv(); ptype(); t = TYNUM; expect(":") }
   n = 0; c = ""
   while (!istok("]")) {
     while (istok(";")) adv()
@@ -851,7 +927,7 @@ function parray(   n, c, saved) {
     e = pexpr()
     if (PD != "") e = "({ " PD e "; })"
     PD = saved
-    c = c (n ? ", " : "") e; n++
+    c = c (n ? ", " : "") conv(e, t); n++
   }
   adv()
   if (n == 0) return "rt_array(0, NULL)"
@@ -1077,7 +1153,7 @@ function pattern(v,   name, t, n, c, e, saved) {
     expect(":")
     t = ptype()
     gsub(/@V@/, v, t)
-    if (name != "_") PB = PB declare(name, TYNUM) " = " v "; "
+    if (name != "_") PB = PB declare(name, TYNUM) " = " conv(v, TYNUM) "; "
     return t
   }
   if (istok("(")) {
@@ -1323,11 +1399,11 @@ function ptype(   t, r) {
   return t
 }
 
-function ptype1(   t, k, op, parts, n, c, name, i, num) {
+function ptype1(   t, k, op, parts, n, c, name, i, num, ta) {
   TYNUM = ""
   k = tok()
   if (istok("(")) {
-    TYNOMQ = ""
+    TYNOMQ = ""; LASTTA = ""
     adv()
     n = 0; op = ""
     parts[++n] = ptype()
@@ -1363,12 +1439,17 @@ function ptype1(   t, k, op, parts, n, c, name, i, num) {
   name = k; adv()
   if (name == "_") return "@DC@"
   if (istok(".") && TK[p + 1] ~ /^[A-Z]/) { adv(); name = tok(); adv() }
-  if (istok("[")) skip_typeargs()
+  ta = ""
+  if (istok("[")) ta = skip_typeargs()
   caps_after()
+  LASTTA = ta
   TYNUM = ""
   PROVNAMES = PROVNAMES " " qualify(name)
   TYNOMQ = (index(" " TP " ", " " name " ")) ? "" : qualify(name)
-  if (name in NUM) { TYNUM = NUM[name]; return "(@V@.t == " NUM[name] ")" }
+  TYTP = (index(" " TP " ", " " name " ")) ? name : ""
+  # A literal no type fixed passes as any number type (erased types
+  # leave some untyped).
+  if (name in NUM) { TYNUM = NUM[name]; return "(@V@.t == " NUM[name] " || @V@.t == " (NUM[name] ~ /T_F/ ? "T_LITF" : "T_LIT") ")" }
   if (index(" " TP " ", " " name " ")) return "1"
   if (name == "None") return "(@V@.t == T_NONE)"
   if (name == "Bool") return "(@V@.t == T_BOOL)"
@@ -1404,46 +1485,47 @@ function emit(   i, c, k, m, n, f, name, list, code, kind, ok, j, t) {
   print "const char *rt_classname[] = { " CNAMES " };"
   for (i = 1; i <= ncls; i++) if (CLS[i] ~ /\.Main$/ && KIND[CLS[i]] == "actor") { mainc = CLS[i]; break }
   print "uint32_t rt_main_class = " CID[mainc] ", rt_main_fields = " NFLD[mainc] ";"
-  PROTOS = PROTOS "V rt_main_create(V self, int n, V *a) { return " cname(mainc) "__create(self, n, a); }\n"
+  PR[++NPR] = "V rt_main_create(V self, int n, V *a) { return " cname(mainc) "__create(self, n, a); }"
   # Classes without a constructor have create().
   for (i = 1; i <= ncls; i++) {
     c = CLS[i]
     if (!(c in CID) || CTORS[c] != "" || (c in ANON)) continue
     f = cname(c) "__create"
     METH[c, "create"] = f; MKIND[c, "create"] = "new"; MNAMES["create"] = 1
-    PROTOS = PROTOS "V " f "(V self, int n, V *a);\n"
-    FUNCS = FUNCS "V " f "(V self, int n, V *a) {\n  (void)n; (void)a;\n" FINIT[c] "  return self;\n}\n"
+    PR[++NPR] = "V " f "(V self, int n, V *a);"
+    FN[++NFN] = "V " f "(V self, int n, V *a) {\n  (void)n; (void)a;\n" FINIT[c] "  return self;\n}"
   }
-  # Type values' placeholders that weren't resolved by a postfix.
-  while (match(FUNCS, /@TY:[^@ ]+@/)) {
-    t = substr(FUNCS, RSTART + 4, RLENGTH - 5)
-    TYV[t] = 1
-    FUNCS = repl(FUNCS, "@TY:" t "@", "TYV_" cname(t) "()")
-  }
+  # The placeholders left in the functions, resolved now that every
+  # type and method is known (each function by itself: one string of
+  # them all would make this quadratic in some awks).
+  for (i = 1; i <= NFN; i++) FN[i] = resolve(FN[i])
   for (i = 1; i <= ncls; i++) if ((KIND[CLS[i]] == "class" || KIND[CLS[i]] == "actor") && !(CLS[i] in ANON) && (CTORS[CLS[i]] == "" || index(CTORS[CLS[i]] " ", " create "))) TYC[CLS[i]] = 1
   # Dispatchers' and type helpers' prototypes.
   for (m in MNAMES) CALLED[m] = 1
-  for (m in CALLED) print "V M_" cname(m) "(V self, int n, V *a);"
-  for (m in BUILTIN) print "V B_" m "(V self, int n, V *a);"
-  for (f in CALLED_F) { print "V F_" cname(f) "(V self);"; print "V FS_" cname(f) "(V self, V v);" }
-  for (t in FFI) print "V FFI_" t "(int n, V *a);"
-  for (t in ISA) print "int ISA_" cname(t) "(V v);"
-  for (t in TYC) print "V TYC_" cname(t) "(int n, V *a);"
-  for (t in TYV) print "V TYV_" cname(t) "(void);"
-  for (k in TYM) { split(k, list, SUBSEP); print "V TYM_" cname(list[1]) "__" cname(list[2]) "(int n, V *a);" }
-  for (k in TYX) { split(k, list, SUBSEP); print "V TYX_" cname(list[1]) "__" cname(list[2]) "(V r, int n, V *a);" }
-  printf "%s", PROTOS
-  # Named arguments' places.
-  for (k in PUSED) {
-    split(k, list, SUBSEP)
-    t = "@P:" list[1] ":" list[2] "@"
-    if (!((list[1], list[2]) in PIDX)) { print "#error no parameter " list[2] " of " list[1]; continue }
-    gsub(t, PIDX[list[1], list[2]], FUNCS)
-  }
-  printf "%s", FUNCS
+  NK_CALLED = sorted(CALLED, SK_CALLED)
+  for (I_CALLED = 1; I_CALLED <= NK_CALLED; I_CALLED++) { m = SK_CALLED[I_CALLED]; print "V M_" cname(m) "(V self, int n, V *a);" }
+  NK_BUILTIN = sorted(BUILTIN, SK_BUILTIN)
+  for (I_BUILTIN = 1; I_BUILTIN <= NK_BUILTIN; I_BUILTIN++) { m = SK_BUILTIN[I_BUILTIN]; print "V B_" m "(V self, int n, V *a);" }
+  NK_CALLED_F = sorted(CALLED_F, SK_CALLED_F)
+  for (I_CALLED_F = 1; I_CALLED_F <= NK_CALLED_F; I_CALLED_F++) { f = SK_CALLED_F[I_CALLED_F]; print "V F_" cname(f) "(V self);"; print "V FS_" cname(f) "(V self, V v);" }
+  NK_FFI = sorted(FFI, SK_FFI)
+  for (I_FFI = 1; I_FFI <= NK_FFI; I_FFI++) { t = SK_FFI[I_FFI]; print "V FFI_" t "(int n, V *a);" }
+  NK_ISA = sorted(ISA, SK_ISA)
+  for (I_ISA = 1; I_ISA <= NK_ISA; I_ISA++) { t = SK_ISA[I_ISA]; print "int ISA_" cname(t) "(V v);" }
+  NK_TYC = sorted(TYC, SK_TYC)
+  for (I_TYC = 1; I_TYC <= NK_TYC; I_TYC++) { t = SK_TYC[I_TYC]; print "V TYC_" cname(t) "(V *ta, int n, V *a);" }
+  NK_TYV = sorted(TYV, SK_TYV)
+  for (I_TYV = 1; I_TYV <= NK_TYV; I_TYV++) { t = SK_TYV[I_TYV]; print "V TYV_" cname(t) "(V *ta);" }
+  NK_TYM = sorted(TYM, SK_TYM)
+  for (I_TYM = 1; I_TYM <= NK_TYM; I_TYM++) { k = SK_TYM[I_TYM]; split(k, list, SUBSEP); print "V TYM_" cname(list[1]) "__" cname(list[2]) "(V *ta, int n, V *a);" }
+  NK_TYX = sorted(TYX, SK_TYX)
+  for (I_TYX = 1; I_TYX <= NK_TYX; I_TYX++) { k = SK_TYX[I_TYX]; split(k, list, SUBSEP); print "V TYX_" cname(list[1]) "__" cname(list[2]) "(V *ta, V r, int n, V *a);" }
+  for (i = 1; i <= NPR; i++) print PR[i]
+  for (i = 1; i <= NFN; i++) print FN[i] "\n"
   provided_all()
   # Method dispatch: by the receiver's class, else the runtime's.
-  for (m in CALLED) {
+  NK_CALLED = sorted(CALLED, SK_CALLED)
+  for (I_CALLED = 1; I_CALLED <= NK_CALLED; I_CALLED++) { m = SK_CALLED[I_CALLED];
     print "V M_" cname(m) "(V self, int n, V *a) {"
     print "  switch (rt_cls(self)) {"
     for (j = 0; j < n; j++) {
@@ -1462,7 +1544,8 @@ function emit(   i, c, k, m, n, f, name, list, code, kind, ok, j, t) {
     print "}"
   }
   # Fields by name.
-  for (f in CALLED_F) {
+  NK_CALLED_F = sorted(CALLED_F, SK_CALLED_F)
+  for (I_CALLED_F = 1; I_CALLED_F <= NK_CALLED_F; I_CALLED_F++) { f = SK_CALLED_F[I_CALLED_F];
     print "V F_" cname(f) "(V self) {"
     print "  switch (rt_cls(self)) {"
     for (j = 0; j < n; j++) { c = CNUM[j]; if ((c, f) in FIDX) print "  case " CID[c] ": return SF(" FIDX[c, f] ");" }
@@ -1478,7 +1561,8 @@ function emit(   i, c, k, m, n, f, name, list, code, kind, ok, j, t) {
     print "}"
   }
   # Type tests.
-  for (t in ISA) {
+  NK_ISA = sorted(ISA, SK_ISA)
+  for (I_ISA = 1; I_ISA <= NK_ISA; I_ISA++) { t = SK_ISA[I_ISA];
     print "int ISA_" cname(t) "(V v) {"
     if (KIND[t] == "alias") { c = ALIAS[t]; gsub(/@V@/, "v", c); print "  return " c ";" }
     else if (t in CID) print "  return rt_cls(v) == " CID[t] ";"
@@ -1491,42 +1575,119 @@ function emit(   i, c, k, m, n, f, name, list, code, kind, ok, j, t) {
     } else print "  return " (t == "Stringable" ? "rt_cls(v) < C_USER" : "1") "; /* " t ": not in the program */"
     print "}"
   }
-  # Types used as values, called, or with methods called.
-  for (t in TYV) { print "V TYV_" cname(t) "(void) {"; print "  " tyval(t); print "}" }
-  for (t in TYC) {
-    print "V TYC_" cname(t) "(int n, V *a) {"
-    if (target(t) != t) { print "  return TYC_" cname(target(t)) "(n, a);"; print "}"; continue }
-    if (KIND[t] == "class" || KIND[t] == "actor") print "  return " cname(t) "__create(rt_obj(" CID[t] ", " nfields(t) "), n, a);"
+  # Types used as values, called, or with methods called, with their
+  # type arguments (ta, or NULL).
+  NK_TYV = sorted(TYV, SK_TYV)
+  for (I_TYV = 1; I_TYV <= NK_TYV; I_TYV++) { t = SK_TYV[I_TYV]; print "V TYV_" cname(t) "(V *ta) {"; t = prelude(t); print "  " tyval(t); print "}" }
+  NK_TYC = sorted(TYC, SK_TYC)
+  for (I_TYC = 1; I_TYC <= NK_TYC; I_TYC++) { t = SK_TYC[I_TYC];
+    print "V TYC_" cname(t) "(V *ta, int n, V *a) {"
+    t = prelude(t)
+    if (KIND[t] == "class" || KIND[t] == "actor") print "  return " cname(t) "__create(" newobj(t) ", n, a);"
     else if (KIND[t] == "primitive") print "  return M_apply(" prim(t) ", n, a);"
     else if (t in BTYPE) print "  return B_create(rt_type(" BTYPE[t] "), n, a);"
     else print "  rt_fail(\"no type " t "\", NONE);"
     print "}"
   }
-  for (k in TYX) {
+  NK_TYX = sorted(TYX, SK_TYX)
+  for (I_TYX = 1; I_TYX <= NK_TYX; I_TYX++) { k = SK_TYX[I_TYX];
     split(k, list, SUBSEP); t = list[1]; m = list[2]
-    print "V TYX_" cname(t) "__" cname(m) "(V r, int n, V *a) {"
-    if (MKIND[target(t), m] == "new") print "  return TYM_" cname(t) "__" cname(m) "(n, a);"
+    print "V TYX_" cname(t) "__" cname(m) "(V *ta, V r, int n, V *a) {"
+    if (MKIND[target(t), m] == "new") print "  return TYM_" cname(t) "__" cname(m) "(ta, n, a);"
     else print "  return M_" cname(m) "(r, n, a);"
     print "}"
   }
-  for (k in TYM) {
+  NK_TYM = sorted(TYM, SK_TYM)
+  for (I_TYM = 1; I_TYM <= NK_TYM; I_TYM++) { k = SK_TYM[I_TYM];
     split(k, list, SUBSEP); t = list[1]; m = list[2]
-    print "V TYM_" cname(t) "__" cname(m) "(int n, V *a) {"
+    print "V TYM_" cname(t) "__" cname(m) "(V *ta, int n, V *a) {"
     if (t == "_TPARAM") {
-      # H.hash(x) with H a type parameter: x.hash(), as HashEq.
+      # H.hash(x), H a type parameter: its value's method; if that isn't
+      # known, x.hash(), as HashEq.
+      print "  if (ta && ta[0].t != T_NONE) return M_" cname(m) "(ta[0], n, a);"
       if (m == "eq") print "  return rt_eq(a[0], a[1]);"
       else if (m == "ne") print "  return rt_ne(a[0], a[1]);"
       else print "  return M_" cname(m) "(a[0], n - 1, a + 1);"
       print "}"; continue
     }
-    t = target(t)
-    if ((KIND[t] == "class" || KIND[t] == "actor") && MKIND[t, m] == "new") print "  return " cname(t) "__" cname(m) "(rt_obj(" CID[t] ", " nfields(t) "), n, a);"
-    else if (KIND[t] == "class" || KIND[t] == "actor") print "  return M_" cname(m) "(TYC_" cname(t) "(0, NULL), n, a);"
+    t = prelude(t)
+    if ((KIND[t] == "class" || KIND[t] == "actor") && MKIND[t, m] == "new") print "  return " cname(t) "__" cname(m) "(" newobj(t) ", n, a);"
+    else if (KIND[t] == "class" || KIND[t] == "actor") print "  return M_" cname(m) "(TYC_" cname(t) "(ta, 0, NULL), n, a);"
     else if (KIND[t] == "primitive") print "  return M_" cname(m) "(" prim(t) ", n, a);"
     else if (t in BTYPE) print "  return M_" cname(m) "(rt_type(" BTYPE[t] "), n, a);"
     else print "  rt_fail(\"no type " t "\", NONE);"
     print "}"
   }
+}
+
+# Through aliases to the type they name, printing the C that makes ta
+# the target's type arguments from the alias's: the target, returned.
+function prelude(t,   n, k, toks, params, i, j, c, v, np, pl) {
+  n = 0
+  while (KIND[t] == "alias" && (t in ALIASNOM) && n++ < 10) {
+    k = split(ALIASTA[t], toks, " ")
+    np = split(ALIASTP[t], params, " ")
+    c = ""
+    for (i = 1; i <= k; i++) {
+      v = "NONE"
+      if (toks[i] ~ /^tp:/) { for (j = 1; j <= np; j++) if (params[j] == substr(toks[i], 4)) v = "(ta ? ta[" (j - 1) "] : NONE)" }
+      else if (toks[i] ~ /^nom:/ && KIND[target(substr(toks[i], 5))] == "primitive") v = prim(target(substr(toks[i], 5)))
+      c = c (i > 1 ? ", " : "") v
+    }
+    if (k) print "  V ta" n "[" k "] = {" c "}; ta = ta" n ";"
+    else print "  ta = NULL;"
+    t = ALIASNOM[t]
+  }
+  return t
+}
+
+# A new object of class t, its type arguments from ta.
+function newobj(t,   n, list, i, c) {
+  n = split(CLSTP[t], list, " ")
+  if (!n) return "rt_obj(" CID[t] ", " nfields(t) ")"
+  c = "({ V o_ = rt_obj(" CID[t] ", " nfields(t) "); if (ta) { "
+  for (i = 1; i <= n; i++) c = c "SF_OF(o_, " TPIDX[t, list[i]] ") = ta[" (i - 1) "]; "
+  return c "} o_; })"
+}
+
+# The keys of A in K, sorted (so every awk prints the same C): how many.
+function sorted(A, K,   n, k, i, j, gap, t) {
+  split("", K)
+  n = 0
+  for (k in A) K[++n] = k
+  for (gap = int(n / 2); gap > 0; gap = int(gap / 2))
+    for (i = gap + 1; i <= n; i++) {
+      t = K[i]
+      for (j = i; j > gap && K[j - gap] > t; j -= gap) K[j] = K[j - gap]
+      K[j] = t
+    }
+  return n
+}
+
+# A function's placeholders to C: @TY:Name#k@ a type used as a value,
+# @TP:Name@ a type argument's value, @P:method:name@ a named argument's
+# place.
+function resolve(code,   out, t, k, c, kind) {
+  out = ""
+  while (match(code, /@(TY|TP|P):[^@ ]+@/)) {
+    out = out substr(code, 1, RSTART - 1)
+    t = substr(code, RSTART + 1, RLENGTH - 2)
+    code = substr(code, RSTART + RLENGTH)
+    kind = substr(t, 1, index(t, ":") - 1); t = substr(t, index(t, ":") + 1)
+    if (kind == "TY") {
+      k = (t ~ /#/) ? TACODE[substr(t, index(t, "#") + 1)] : "NULL"
+      c = (t ~ /#/) ? substr(t, 1, index(t, "#") - 1) : t
+      TYV[c] = 1
+      code = "TYV_" cname(c) "(" k ")" code   # k may hold @TP placeholders
+    } else if (kind == "TP") {
+      out = out (KIND[target(t)] == "primitive" ? prim(target(t)) : "NONE")
+    } else {
+      c = substr(t, 1, index(t, ":") - 1); t = substr(t, index(t, ":") + 1)
+      if (!((c, t) in PIDX)) { out = out "0 /* no parameter " t " of " c " */"; continue }
+      out = out PIDX[c, t]
+    }
+  }
+  return out code
 }
 
 # A type alias's target, followed.
@@ -1539,16 +1700,15 @@ function target(t,   n) {
 function nfields(t) { return (t in NFX) ? NFX[t] : NFLD[t] }
 
 function tyval(t) {
-  t = target(t)
   if (t == "None") return "return NONE;"
   if (KIND[t] == "primitive") return "return " prim(t) ";"
-  if (KIND[t] == "class" || KIND[t] == "actor") return "return TYC_" cname(t) "(0, NULL);"
+  if (KIND[t] == "class" || KIND[t] == "actor") return "return TYC_" cname(t) "(ta, 0, NULL);"
   if (t in BTYPE) return "return B_create(rt_type(" BTYPE[t] "), 0, NULL);"
   return "rt_fail(\"no type " t "\", NONE);"
 }
 
 function prim(t) {
-  return "({ static V p_; static int i_; if (!i_) { p_ = rt_obj(" CID[t] ", 0); i_ = 1; } p_; })"
+  return "({ static V p_; static int i_; if (!i_) { p_ = rt_obj(" CID[t] ", 0); gc_root(&p_, sizeof p_); i_ = 1; } p_; })"
 }
 
 # The function a class runs for a method: its own, else a default from

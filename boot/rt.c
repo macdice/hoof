@@ -9,7 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
-V NONE = {T_NONE}, TRUE_ = {T_BOOL, {.u = 1}}, FALSE_ = {T_BOOL};
+V NONE = {T_NONE}, TRUE_ = {T_BOOL, 0, {.u = 1}}, FALSE_ = {T_BOOL};
 V UNSET = {T_UNSET};
 jmp_buf *rt_jb;
 
@@ -42,37 +42,10 @@ static V M_apply_rt(V f, V x, V y) {
   return M_apply(f, 2, b);
 }
 
-/* -DPONY2C_GC: collected by the Boehm collector (libgc), whose two
-   functions are declared here, so only its library is needed; else
-   nothing is freed. */
-#ifdef PONY2C_GC
-void *GC_malloc(size_t);
-void *GC_malloc_atomic(size_t);
-void GC_init(void);
-#define ALLOC(n) GC_malloc(n)
-#define ALLOC_BYTES(n) GC_malloc_atomic(n)
-#else
-#define ALLOC(n) calloc(1, n)
-#define ALLOC_BYTES(n) malloc(n)
-#endif
+/* The heap: boot/gc.c's collector.  String bytes aren't scanned. */
+static void *xbytes(size_t n) { return gc_alloc(n, 0); }
 
-static void *xbytes(size_t n) {
-  void *p = ALLOC_BYTES(n ? n : 1);
-  if (!p) {
-    fputs("out of memory\n", stderr);
-    exit(2);
-  }
-  return p;
-}
-
-static void *xalloc(size_t n) {
-  void *p = ALLOC(n ? n : 1);
-  if (!p) {
-    fputs("out of memory\n", stderr);
-    exit(2);
-  }
-  return p;
-}
+static void *xalloc(size_t n) { return gc_alloc(n, 1); }
 
 void rt_fail(const char *what, V v) {
   fprintf(stderr, "pony2c runtime: %s (%s)\n", what, rt_name(v));
@@ -125,9 +98,39 @@ static int bits(uint32_t t) {
   }
 }
 
+/* A number's bits: the word, or (big set) a box of 128 bits. */
+static u128 W(V v) {
+  if (v.big)
+    return *(u128 *)v.v.p;
+  if (is_signed(v.t) || v.t == T_LIT)
+    return (u128)(i128)v.v.i;
+  return (u128)v.v.u;
+}
+
+/* A number of type t from bits already wrapped to its width: in the
+   word when they fit (as signed for signed types and literals), else
+   boxed. */
+static V mkw(uint32_t t, u128 w) {
+  V r = {0};
+  r.t = t;
+  r.big = 0;
+  int fits = (is_signed(t) || t == T_LIT)
+                 ? ((i128)w >= INT64_MIN && (i128)w <= INT64_MAX)
+                 : (w >> 64) == 0;
+  if (fits) {
+    r.v.u = (uint64_t)w;
+  } else {
+    u128 *b = gc_alloc(sizeof(u128), 0);
+    *b = w;
+    r.big = 1;
+    r.v.p = b;
+  }
+  return r;
+}
+
 /* A number of type t from its bits, wrapped to its width. */
 static V norm(uint32_t t, u128 w) {
-  V r;
+  V r = {0};
   r.t = t;
   int b = bits(t);
   if (b < 128) {
@@ -136,27 +139,20 @@ static V norm(uint32_t t, u128 w) {
     if (is_signed(t) && (w >> (b - 1)) & 1)
       w |= ~m;
   }
-  r.v.w = w;
-  return r;
+  return mkw(t, w);
 }
 
 V rt_num(uint32_t t, u128 w) {
   return norm(t, w);
 }
 V rt_lit(int64_t i) {
-  V r;
-  r.t = T_LIT;
-  r.v.w = (u128)(i128)i;
-  return r;
+  return mkw(T_LIT, (u128)(i128)i);
 }
 V rt_litu(uint64_t u) {
-  V r;
-  r.t = T_LIT;
-  r.v.w = (u128)u;
-  return r;
+  return mkw(T_LIT, (u128)u);
 }
 V rt_litf(double f) {
-  V r;
+  V r = {0};
   r.t = T_LITF;
   r.v.f = f;
   return r;
@@ -165,7 +161,7 @@ V rt_bool(int b) {
   return b ? TRUE_ : FALSE_;
 }
 V rt_type(uint32_t t) {
-  V r;
+  V r = {0};
   r.t = T_TYPE;
   r.v.u = t;
   return r;
@@ -175,15 +171,15 @@ static double as_f(V v) {
   if (is_float(v.t))
     return v.v.f;
   if (is_signed(v.t) || v.t == T_LIT)
-    return (double)(i128)v.v.w;
-  return (double)v.v.w;
+    return (double)(i128)W(v);
+  return (double)W(v);
 }
 
 V rt_conv(V v, uint32_t t) {
   if (!is_num(v.t) || v.t == t)
     return v;
   if (t == T_F64 || t == T_F32 || t == T_LITF) {
-    V r;
+    V r = {0};
     r.t = t;
     r.v.f = as_f(v);
     if (t == T_F32)
@@ -198,7 +194,7 @@ V rt_conv(V v, uint32_t t) {
       return norm(t, 0);
     return norm(t, is_signed(t) ? (u128)(i128)f : (f < 0 ? 0 : (u128)f));
   }
-  return norm(t, v.v.w);
+  return norm(t, W(v));
 }
 
 /* The type two numbers meet at: a typed one's, else a literal's. */
@@ -223,15 +219,15 @@ static int lt128(V a, V b) {
   if (is_float(a.t))
     return a.v.f < b.v.f;
   if (is_signed(a.t) || a.t == T_LIT)
-    return (i128)a.v.w < (i128)b.v.w;
-  return a.v.w < b.v.w;
+    return (i128)W(a) < (i128)W(b);
+  return W(a) < W(b);
 }
 
 #define ARITH(name, fop, iop, meth)                                            \
   V rt_##name(V a, V b) {                                                      \
     if (num2(&a, &b)) {                                                        \
       if (is_float(a.t)) {                                                     \
-        V r;                                                                   \
+        V r = {0};                                                                   \
         r.t = a.t;                                                             \
         r.v.f = fop;                                                           \
         if (a.t == T_F32)                                                      \
@@ -242,57 +238,57 @@ static int lt128(V a, V b) {
     }                                                                          \
     return meth(a, 1, &b);                                                     \
   }
-ARITH(add, a.v.f + b.v.f, a.v.w + b.v.w, M_add)
-ARITH(sub, a.v.f - b.v.f, a.v.w - b.v.w, M_sub)
-ARITH(mul, a.v.f *b.v.f, a.v.w *b.v.w, M_mul)
+ARITH(add, a.v.f + b.v.f, W(a) + W(b), M_add)
+ARITH(sub, a.v.f - b.v.f, W(a) - W(b), M_sub)
+ARITH(mul, a.v.f *b.v.f, W(a) *W(b), M_mul)
 
 V rt_div(V a, V b) {
   if (!num2(&a, &b))
     return M_div(a, 1, &b);
   if (is_float(a.t)) {
-    V r;
+    V r = {0};
     r.t = a.t;
     r.v.f = a.v.f / b.v.f;
     return r;
   }
-  if (b.v.w == 0)
+  if (W(b) == 0)
     return norm(a.t, 0);
   if (is_signed(a.t) || a.t == T_LIT) {
-    i128 x = (i128)a.v.w, y = (i128)b.v.w;
+    i128 x = (i128)W(a), y = (i128)W(b);
     if (y == -1)
       return norm(a.t, (u128)(-x));
     return norm(a.t, (u128)(x / y));
   }
-  return norm(a.t, a.v.w / b.v.w);
+  return norm(a.t, W(a) / W(b));
 }
 
 V rt_rem(V a, V b) {
   if (!num2(&a, &b))
     return M_rem(a, 1, &b);
   if (is_float(a.t)) {
-    V r;
+    V r = {0};
     r.t = a.t;
     double x = a.v.f, y = b.v.f;
     r.v.f = y == 0 ? 0 : x - y * (double)(int64_t)(x / y);
     return r;
   }
-  if (b.v.w == 0)
+  if (W(b) == 0)
     return norm(a.t, 0);
   if (is_signed(a.t) || a.t == T_LIT) {
-    i128 x = (i128)a.v.w, y = (i128)b.v.w;
+    i128 x = (i128)W(a), y = (i128)W(b);
     if (y == -1)
       return norm(a.t, 0);
     return norm(a.t, (u128)(x % y));
   }
-  return norm(a.t, a.v.w % b.v.w);
+  return norm(a.t, W(a) % W(b));
 }
 
 V rt_mod(V a, V b) {
   if (!num2(&a, &b))
     return M_mod(a, 1, &b);
   V r = rt_rem(a, b);
-  if ((is_signed(a.t) || a.t == T_LIT) && r.v.w != 0 &&
-      (((i128)r.v.w < 0) != ((i128)b.v.w < 0)))
+  if ((is_signed(a.t) || a.t == T_LIT) && W(r) != 0 &&
+      (((i128)W(r) < 0) != ((i128)W(b) < 0)))
     r = rt_add(r, b);
   return r;
 }
@@ -300,26 +296,26 @@ V rt_mod(V a, V b) {
 V rt_shl(V a, V b) {
   if (!is_num(a.t))
     return M_shl(a, 1, &b);
-  unsigned s = (unsigned)b.v.w;
+  unsigned s = (unsigned)W(b);
   if (s >= (unsigned)bits(a.t))
     return norm(a.t, 0);
-  return norm(a.t, a.v.w << s);
+  return norm(a.t, W(a) << s);
 }
 
 V rt_shr(V a, V b) {
   if (!is_num(a.t))
     return M_shr(a, 1, &b);
-  unsigned s = (unsigned)b.v.w;
+  unsigned s = (unsigned)W(b);
   int bt = bits(a.t);
   if (is_signed(a.t) || a.t == T_LIT) {
-    i128 x = (i128)a.v.w;
+    i128 x = (i128)W(a);
     if (s >= (unsigned)bt)
       return norm(a.t, x < 0 ? ~(u128)0 : 0);
     return norm(a.t, (u128)(x >> s));
   }
   if (s >= (unsigned)bt)
     return norm(a.t, 0);
-  return norm(a.t, a.v.w >> s);
+  return norm(a.t, W(a) >> s);
 }
 
 #define BITOP(name, op, meth)                                                  \
@@ -327,7 +323,7 @@ V rt_shr(V a, V b) {
     if (a.t == T_BOOL && b.t == T_BOOL)                                        \
       return rt_bool((int)(a.v.u op b.v.u));                                   \
     if (num2(&a, &b))                                                          \
-      return norm(a.t, a.v.w op b.v.w);                                        \
+      return norm(a.t, W(a) op W(b));                                        \
     return meth(a, 1, &b);                                                     \
   }
 BITOP(and, &, M_op_and)
@@ -339,7 +335,7 @@ static int strlt(V a, V b);
 
 V rt_eq(V a, V b) {
   if (num2(&a, &b))
-    return rt_bool(is_float(a.t) ? a.v.f == b.v.f : a.v.w == b.v.w);
+    return rt_bool(is_float(a.t) ? a.v.f == b.v.f : W(a) == W(b));
   if (a.t == T_BOOL || a.t == T_NONE || b.t == T_NONE || a.t == T_TYPE)
     return rt_bool(a.t == b.t && a.v.u == b.v.u);
   if (a.t == T_OBJ && a.v.o->cls == C_STRING)
@@ -385,7 +381,7 @@ V rt_neg(V a) {
     return a;
   }
   if (is_num(a.t))
-    return norm(a.t, -a.v.w);
+    return norm(a.t, -W(a));
   return M_neg(a, 0, NULL);
 }
 
@@ -393,7 +389,7 @@ V rt_not(V a) {
   if (a.t == T_BOOL)
     return rt_bool(!a.v.u);
   if (is_num(a.t))
-    return norm(a.t, ~a.v.w);
+    return norm(a.t, ~W(a));
   return M_op_not(a, 0, NULL);
 }
 
@@ -413,7 +409,7 @@ V rt_is(V a, V b) {
   if (a.t == T_OBJ)
     return rt_bool(a.v.o == b.v.o);
   if (is_num(a.t) && !is_float(a.t))
-    return rt_bool(a.v.w == b.v.w);
+    return rt_bool(W(a) == W(b));
   return rt_bool(a.v.u == b.v.u);
 }
 
@@ -425,7 +421,7 @@ V rt_obj(uint32_t cls, uint32_t nf) {
   o->n = nf;
   for (uint32_t i = 0; i < nf; i++)
     o->f[i] = NONE;
-  V r;
+  V r = {0};
   r.t = T_OBJ;
   r.v.o = o;
   return r;
@@ -487,7 +483,7 @@ V rt_str(const char *p, size_t n) {
     memcpy(s->s, p, n);
   s->len = n;
   s->s[n] = 0;
-  V r;
+  V r = {0};
   r.t = T_OBJ;
   r.v.o = (Obj *)s;
   return r;
@@ -542,7 +538,7 @@ V rt_array(int n, V *v) {
   for (int i = 0; i < n; i++)
     a->a[i] = v[i];
   a->len = (size_t)n;
-  V r;
+  V r = {0};
   r.t = T_OBJ;
   r.v.o = (Obj *)a;
   return r;
@@ -551,7 +547,7 @@ V rt_array(int n, V *v) {
 static size_t idx(V v) {
   if (!rt_is_int(v))
     rt_fail("not an index", v);
-  return (size_t)v.v.w;
+  return (size_t)W(v);
 }
 
 /* ---- Names, for messages ---- */
@@ -589,8 +585,8 @@ static V num_string(V v) {
     snprintf(b, sizeof b, "%.15g", v.v.f);
     return rt_cstr(b);
   }
-  int neg = (is_signed(v.t) || v.t == T_LIT) && (i128)v.v.w < 0;
-  u128 w = neg ? -(u128)v.v.w : v.v.w;
+  int neg = (is_signed(v.t) || v.t == T_LIT) && (i128)W(v) < 0;
+  u128 w = neg ? -(u128)W(v) : W(v);
   char *p = b + sizeof b - 1;
   *p = 0;
   do {
@@ -716,7 +712,7 @@ static V type_limit(V self, int max) {
   uint32_t t = (uint32_t)self.v.u;
   int b = bits(t);
   if (t == T_F64 || t == T_F32) {
-    V r;
+    V r = {0};
     r.t = t;
     r.v.f = max ? 1.7976931348623157e308 : -1.7976931348623157e308;
     return r;
@@ -796,7 +792,7 @@ V B_append(V self, int n, V *a) {
 V B_push(V self, int n, V *a) {
   (void)n;
   if (self.v.o->cls == C_STRING) {
-    char c = (char)a[0].v.w;
+    char c = (char)W(a[0]);
     sappend(S(self), &c, 1);
     return NONE;
   }
@@ -859,7 +855,7 @@ V B_has_next(V self, int n, V *a) {
        self.v.o->cls == C_ARRAYPAIRS || self.v.o->cls == C_STRINGRUNES)) {
     V c = self.v.o->f[0];
     size_t len = c.v.o->cls == C_STRING ? S(c)->len : A(c)->len;
-    return rt_bool(self.v.o->f[1].v.w < len);
+    return rt_bool(W(self.v.o->f[1]) < len);
   }
   rt_fail("no has_next", self);
 }
@@ -867,7 +863,7 @@ V B_has_next(V self, int n, V *a) {
 V B_next(V self, int n, V *a) {
   if (self.t == T_OBJ && self.v.o->cls == C_STRINGRUNES) {
     Str *s = S(self.v.o->f[0]);
-    size_t i = (size_t)self.v.o->f[1].v.w;
+    size_t i = (size_t)W(self.v.o->f[1]);
     int l;
     if (i >= s->len)
       rt_error();
@@ -878,12 +874,12 @@ V B_next(V self, int n, V *a) {
   if (self.t == T_OBJ &&
       (self.v.o->cls == C_ARRAYKEYS || self.v.o->cls == C_ARRAYPAIRS)) {
     V i = self.v.o->f[1];
-    if (i.v.w >= A(self.v.o->f[0])->len)
+    if (W(i) >= A(self.v.o->f[0])->len)
       rt_error();
-    self.v.o->f[1] = norm(T_USIZE, i.v.w + 1);
+    self.v.o->f[1] = norm(T_USIZE, W(i) + 1);
     if (self.v.o->cls == C_ARRAYKEYS)
       return i;
-    V t[2] = {i, A(self.v.o->f[0])->a[i.v.w]};
+    V t[2] = {i, A(self.v.o->f[0])->a[W(i)]};
     (void)n;
     (void)a;
     return rt_tuple(2, t);
@@ -891,7 +887,7 @@ V B_next(V self, int n, V *a) {
   if (self.t == T_OBJ && self.v.o->cls == C_ARRAYVALUES) {
     V i = self.v.o->f[1];
     V r = B_apply(self.v.o->f[0], 1, &i);
-    self.v.o->f[1] = norm(T_USIZE, i.v.w + 1);
+    self.v.o->f[1] = norm(T_USIZE, W(i) + 1);
     (void)n;
     (void)a;
     return r;
@@ -902,7 +898,7 @@ V B_next(V self, int n, V *a) {
 /* ---- Env and the output streams ---- */
 
 static void out_write(V self, V s, int nl) {
-  int fd = (int)self.v.o->f[0].v.w;
+  int fd = (int)W(self.v.o->f[0]);
   Str *x = S(s);
   if (x->len && write(fd, x->s, x->len) < 0)
     exit(4);
@@ -988,9 +984,9 @@ void rt_run(void) {
 }
 
 int main(int argc, char **argv) {
-#ifdef PONY2C_GC
-  GC_init();
-#endif
+  gc_init(__builtin_frame_address(0));
+  gc_root(&qhead, sizeof qhead);
+  gc_root(&qtail, sizeof qtail);
   V env = rt_obj(C_ENV, 3);
   V out = rt_obj(C_OUT, 1), err = rt_obj(C_OUT, 1);
   out.v.o->f[0] = norm(T_I32, 1);
@@ -1018,7 +1014,7 @@ static V isz(int64_t n) {
   return norm(T_ISIZE, (u128)(i128)n);
 }
 static int64_t ival(V v) {
-  return (int64_t)(i128)v.v.w;
+  return (int64_t)(i128)W(v);
 }
 static int has(int n, V *a, int i) {
   return n > i && a[i].t != T_UNSET;
@@ -1035,7 +1031,7 @@ static V tuple2(V x, V y) {
 static size_t off(V v, size_t len) {
   int64_t i = ival(v);
   if (v.t != T_LIT && !is_signed(v.t))
-    i = (int64_t)v.v.w;
+    i = (int64_t)W(v);
   if (i < 0)
     i += (int64_t)len;
   if (i < 0)
@@ -1046,7 +1042,7 @@ static size_t off(V v, size_t len) {
 }
 
 static uint64_t fnv(const char *p, size_t n) {
-  uint64_t h = 1469598103934665603ULL;
+  uint64_t h = 0xcbf29ce484222325ULL;   /* FNV-1a, as hoof's runtime */
   for (size_t i = 0; i < n; i++) {
     h ^= (unsigned char)p[i];
     h *= 1099511628211ULL;
@@ -1054,24 +1050,49 @@ static uint64_t fnv(const char *p, size_t n) {
   return h;
 }
 
+/* Hashes as hoof's runtime and ponyc's builtin give them, so that what
+   hoof0 iterates over comes in the same order: strings by FNV-1a,
+   integers by Real.hash64's mixing (128 bits folded first), floats by
+   their bits, objects by address. */
+static uint64_t mix64(uint64_t x) {
+  x = (~x) + (x << 21);
+  x = x ^ (x >> 24);
+  x = (x + (x << 3)) + (x << 8);
+  x = x ^ (x >> 14);
+  x = (x + (x << 2)) + (x << 4);
+  x = x ^ (x >> 28);
+  x = x + (x << 31);
+  return x;
+}
+static uint64_t hash_of(V self) {
+  if (is_str(self))
+    return fnv(S(self)->s, S(self)->len);
+  if (self.t == T_OBJ)
+    return mix64((uint64_t)(uintptr_t)self.v.o);
+  if (self.t == T_F64) {
+    uint64_t u;
+    memcpy(&u, &self.v.f, 8);
+    return mix64(u);
+  }
+  if (self.t == T_F32) {
+    float f = (float)self.v.f;
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    return mix64(u);
+  }
+  if (bits(self.t) == 128)
+    return mix64((uint64_t)W(self) ^ (uint64_t)(W(self) >> 64));
+  return mix64((uint64_t)W(self));
+}
 V B_hash(V self, int n, V *a) {
   (void)n;
   (void)a;
-  if (is_str(self))
-    return usz(fnv(S(self)->s, S(self)->len));
-  if (self.t == T_OBJ)
-    return usz((size_t)(uintptr_t)self.v.o * 0x9E3779B97F4A7C15ULL);
-  if (is_float(self.t)) {
-    uint64_t u;
-    memcpy(&u, &self.v.f, 8);
-    return usz(u * 0x9E3779B97F4A7C15ULL);
-  }
-  return usz((uint64_t)self.v.w * 0x9E3779B97F4A7C15ULL ^
-             (uint64_t)(self.v.w >> 64));
+  return usz(hash_of(self));
 }
 V B_hash64(V self, int n, V *a) {
-  V h = B_hash(self, n, a);
-  return norm(T_U64, h.v.w);
+  (void)n;
+  (void)a;
+  return norm(T_U64, hash_of(self));
 }
 V B_clone(V self, int n, V *a) {
   (void)n;
@@ -1131,13 +1152,13 @@ V B_truncate(V self, int n, V *a) {
 V B_cstring(V self, int n, V *a) {
   (void)n;
   (void)a;
-  V p;
+  V p = {0};
   p.t = T_PTR;
   p.v.p = S(self)->s;
   return p;
 }
 V B_cpointer(V self, int n, V *a) {
-  V p;
+  V p = {0};
   p.t = T_PTR;
   size_t o = has(n, a, 0) ? idx(a[0]) : 0;
   p.v.p = is_str(self) ? (void *)(S(self)->s + o) : (void *)(A(self)->a + o);
@@ -1154,7 +1175,7 @@ V B_copy_cstring(V self, int n, V *a) {
   if (!p)
     return rt_str("", 0);
   size_t l =
-      has(n, a, 1) && (int64_t)a[1].v.w >= 0 ? (size_t)a[1].v.w : strlen(p);
+      has(n, a, 1) && (int64_t)W(a[1]) >= 0 ? (size_t)W(a[1]) : strlen(p);
   return rt_str(p, l);
 }
 V B_from_cstring(V self, int n, V *a) {
@@ -1167,7 +1188,7 @@ V B_from_array(V self, int n, V *a) {
   V s = rt_str("", 0);
   sreserve(S(s), x->len);
   for (size_t i = 0; i < x->len; i++)
-    S(s)->s[i] = (char)x->a[i].v.w;
+    S(s)->s[i] = (char)W(x->a[i]);
   S(s)->len = x->len;
   S(s)->s[x->len] = 0;
   return s;
@@ -1407,7 +1428,7 @@ V B_rstrip(V self, int n, V *a) {
 }
 V B_split_by(V self, int n, V *a) {
   Str *s = S(self), *d = S(a[0]);
-  size_t max = has(n, a, 1) ? (size_t)a[1].v.w : (size_t)-1;
+  size_t max = has(n, a, 1) ? (size_t)W(a[1]) : (size_t)-1;
   V r = rt_array(0, NULL);
   size_t i = 0;
   if (d->len == 0) {
@@ -1430,7 +1451,7 @@ V B_split_by(V self, int n, V *a) {
 V B_split(V self, int n, V *a) {
   Str *s = S(self);
   Str *d = S(has(n, a, 0) ? a[0] : default_ws());
-  size_t max = has(n, a, 1) && a[1].v.w ? (size_t)a[1].v.w : (size_t)-1;
+  size_t max = has(n, a, 1) && W(a[1]) ? (size_t)W(a[1]) : (size_t)-1;
   V r = rt_array(0, NULL);
   size_t i = 0, st = 0;
   for (; i < s->len; i++)
@@ -1495,7 +1516,7 @@ V B_insert_byte(V self, int n, V *a) {
   size_t o = off(a[0], s->len);
   sreserve(s, s->len + 1);
   memmove(s->s + o + 1, s->s + o, s->len - o);
-  s->s[o] = (char)a[1].v.w;
+  s->s[o] = (char)W(a[1]);
   s->len++;
   s->s[s->len] = 0;
   return NONE;
@@ -1545,7 +1566,7 @@ V B_remove(V self, int n, V *a) {
 }
 V B_replace(V self, int n, V *a) {
   Str *s = S(self), *f = S(a[0]), *t = S(a[1]);
-  size_t max = has(n, a, 2) && a[2].v.w ? (size_t)a[2].v.w : (size_t)-1, c = 0;
+  size_t max = has(n, a, 2) && W(a[2]) ? (size_t)W(a[2]) : (size_t)-1, c = 0;
   if (!f->len)
     return usz(0);
   V r = rt_str("", 0);
@@ -1608,7 +1629,7 @@ V B_concat(V self, int n, V *a) {
 }
 V B_push_utf32(V self, int n, V *a) {
   (void)n;
-  uint32_t c = (uint32_t)a[0].v.w;
+  uint32_t c = (uint32_t)W(a[0]);
   char b[4];
   size_t l;
   if (c < 0x80) {
@@ -1737,7 +1758,7 @@ static V str_num(V self, int n, V *a, uint32_t t) {
   i128 v;
   size_t used;
   size_t from = has(n, a, 0) ? idx(a[0]) : 0;
-  int base = has(n, a, 1) ? (int)a[1].v.w : 0;
+  int base = has(n, a, 1) ? (int)W(a[1]) : 0;
   if (!parse_int(s, from, base, &v, &used) || from + used != s->len)
     rt_error();
   return norm(t, (u128)v);
@@ -1747,13 +1768,10 @@ V B_read_int(V self, int n, V *a) {
   i128 v;
   size_t used;
   size_t from = has(n, a, 0) ? idx(a[0]) : 0;
-  int base = has(n, a, 1) ? (int)a[1].v.w : 0;
+  int base = has(n, a, 1) ? (int)W(a[1]) : 0;
   if (!parse_int(s, from, base, &v, &used))
     return tuple2(rt_lit(0), usz(0));
-  V r;
-  r.t = T_LIT;
-  r.v.w = (u128)v;
-  return tuple2(r, usz(used));
+  return tuple2(mkw(T_LIT, (u128)v), usz(used));
 }
 
 /* Conversions: of a number, its value; of a String, it parsed. */
@@ -1769,7 +1787,7 @@ static double str_f64(V self, int n, V *a) {
 static V cv(V s, int n, V *a, uint32_t t) {
   if (is_str(s)) {
     if (t == T_F64 || t == T_F32) {
-      V r;
+      V r = {0};
       r.t = t;
       r.v.f = str_f64(s, n, a);
       return r;
@@ -1881,15 +1899,15 @@ V B_abs(V s, int n, V *a) {
     s.v.f = s.v.f < 0 ? -s.v.f : s.v.f;
     return s;
   }
-  if ((is_signed(s.t) || s.t == T_LIT) && (i128)s.v.w < 0)
-    return norm(s.t, -s.v.w);
+  if ((is_signed(s.t) || s.t == T_LIT) && (i128)W(s) < 0)
+    return norm(s.t, -W(s));
   return s;
 }
 V B_clz(V s, int n, V *a) {
   (void)n;
   (void)a;
   int b = bits(s.t);
-  u128 w = s.v.w & nmask(s.t);
+  u128 w = W(s) & nmask(s.t);
   int c = 0;
   for (int i = b - 1; i >= 0 && !((w >> i) & 1); i--)
     c++;
@@ -1899,7 +1917,7 @@ V B_ctz(V s, int n, V *a) {
   (void)n;
   (void)a;
   int b = bits(s.t);
-  u128 w = s.v.w & nmask(s.t);
+  u128 w = W(s) & nmask(s.t);
   int c = 0;
   while (c < b && !((w >> c) & 1))
     c++;
@@ -1908,7 +1926,7 @@ V B_ctz(V s, int n, V *a) {
 V B_popcount(V s, int n, V *a) {
   (void)n;
   (void)a;
-  u128 w = s.v.w & nmask(s.t);
+  u128 w = W(s) & nmask(s.t);
   int c = 0;
   while (w) {
     c += (int)(w & 1);
@@ -1920,7 +1938,7 @@ V B_bit_reverse(V s, int n, V *a) {
   (void)n;
   (void)a;
   int b = bits(s.t);
-  u128 w = s.v.w, r = 0;
+  u128 w = W(s), r = 0;
   for (int i = 0; i < b; i++)
     if ((w >> i) & 1)
       r |= (u128)1 << (b - 1 - i);
@@ -1930,7 +1948,7 @@ V B_bswap(V s, int n, V *a) {
   (void)n;
   (void)a;
   int b = bits(s.t);
-  u128 w = s.v.w, r = 0;
+  u128 w = W(s), r = 0;
   for (int i = 0; i < b / 8; i++)
     r |= ((w >> (8 * i)) & 0xFF) << (b - 8 - 8 * i);
   return norm(s.t, r);
@@ -1938,7 +1956,7 @@ V B_bswap(V s, int n, V *a) {
 V B_next_pow2(V s, int n, V *a) {
   (void)n;
   (void)a;
-  u128 w = s.v.w & nmask(s.t), p = 1;
+  u128 w = W(s) & nmask(s.t), p = 1;
   while (p < w && p)
     p <<= 1;
   return norm(s.t, p);
@@ -1954,7 +1972,7 @@ V B_nan(V s, int n, V *a) {
   (void)n;
   (void)a;
   if (s.t == T_TYPE) {
-    V r;
+    V r = {0};
     r.t = (uint32_t)s.v.u;
     r.v.f = 0.0 / 0.0;
     return r;
@@ -1964,22 +1982,22 @@ V B_nan(V s, int n, V *a) {
 V B_epsilon(V s, int n, V *a) {
   (void)n;
   (void)a;
-  V r;
+  V r = {0};
   r.t = (uint32_t)s.v.u;
   r.v.f = r.t == T_F32 ? 1.1920929e-07 : 2.220446049250313e-16;
   return r;
 }
 V B_from_bits(V s, int n, V *a) {
   (void)n;
-  V r;
+  V r = {0};
   r.t = (uint32_t)s.v.u;
   if (r.t == T_F32) {
-    uint32_t u = (uint32_t)a[0].v.w;
+    uint32_t u = (uint32_t)W(a[0]);
     float f;
     memcpy(&f, &u, 4);
     r.v.f = f;
   } else {
-    uint64_t u = (uint64_t)a[0].v.w;
+    uint64_t u = (uint64_t)W(a[0]);
     memcpy(&r.v.f, &u, 8);
   }
   return r;
@@ -2007,7 +2025,7 @@ V B_pow(V s, int n, V *a) {
     extern double pow(double, double);
     r = pow(x, y);
   }
-  V v;
+  V v = {0};
   v.t = s.t;
   v.v.f = r;
   return v;
@@ -2046,18 +2064,18 @@ V B_addc(V s, int n, V *a) {
   (void)n;
   V b = rt_conv(a[0], s.t);
   V r = rt_add(s, b);
-  int o = is_signed(s.t) ? (((i128)b.v.w > 0 && (i128)r.v.w < (i128)s.v.w) ||
-                            ((i128)b.v.w < 0 && (i128)r.v.w > (i128)s.v.w))
-                         : (r.v.w & nmask(s.t)) < (s.v.w & nmask(s.t));
+  int o = is_signed(s.t) ? (((i128)W(b) > 0 && (i128)W(r) < (i128)W(s)) ||
+                            ((i128)W(b) < 0 && (i128)W(r) > (i128)W(s)))
+                         : (W(r) & nmask(s.t)) < (W(s) & nmask(s.t));
   return tuple2(r, rt_bool(o));
 }
 V B_subc(V s, int n, V *a) {
   (void)n;
   V b = rt_conv(a[0], s.t);
   V r = rt_sub(s, b);
-  int o = is_signed(s.t) ? (((i128)b.v.w < 0 && (i128)r.v.w < (i128)s.v.w) ||
-                            ((i128)b.v.w > 0 && (i128)r.v.w > (i128)s.v.w))
-                         : (s.v.w & nmask(s.t)) < (b.v.w & nmask(s.t));
+  int o = is_signed(s.t) ? (((i128)W(b) < 0 && (i128)W(r) < (i128)W(s)) ||
+                            ((i128)W(b) > 0 && (i128)W(r) > (i128)W(s)))
+                         : (W(s) & nmask(s.t)) < (W(b) & nmask(s.t));
   return tuple2(r, rt_bool(o));
 }
 V B_mulc(V s, int n, V *a) {
@@ -2065,9 +2083,9 @@ V B_mulc(V s, int n, V *a) {
   V b = rt_conv(a[0], s.t);
   V r = rt_mul(s, b);
   int o = 0;
-  if (s.v.w && b.v.w) {
+  if (W(s) && W(b)) {
     V back = rt_div(r, b);
-    o = back.v.w != s.v.w;
+    o = W(back) != W(s);
   }
   return tuple2(r, rt_bool(o));
 }
@@ -2079,7 +2097,7 @@ V B_fld(V s, int n, V *a) {
   V q = rt_div(s, a[0]);
   if ((is_signed(s.t) || s.t == T_LIT) && !is_float(s.t)) {
     V r = rt_rem(s, a[0]);
-    if (r.v.w != 0 && (((i128)r.v.w < 0) != ((i128)rt_conv(a[0], s.t).v.w < 0)))
+    if (W(r) != 0 && (((i128)W(r) < 0) != ((i128)W(rt_conv(a[0], s.t)) < 0)))
       q = rt_sub(q, rt_conv(rt_lit(1), s.t));
   }
   return q;
@@ -2124,7 +2142,7 @@ V B_copy_to(V self, int n, V *a) {
 V B_slice(V self, int n, V *a) {
   Arr *x = A(self);
   size_t from = has(n, a, 0) ? idx(a[0]) : 0,
-         to = has(n, a, 1) && (int64_t)a[1].v.w >= 0 ? idx(a[1]) : x->len,
+         to = has(n, a, 1) && (int64_t)W(a[1]) >= 0 ? idx(a[1]) : x->len,
          st = has(n, a, 2) ? idx(a[2]) : 1;
   if (to > x->len)
     to = x->len;
@@ -2172,7 +2190,7 @@ static int exit_code;
 V B_exitcode(V self, int n, V *a) {
   (void)self;
   (void)n;
-  exit_code = (int)a[0].v.w;
+  exit_code = (int)W(a[0]);
   return NONE;
 }
 int rt_exit_code(void) {
@@ -2182,7 +2200,7 @@ int rt_exit_code(void) {
 /* The C functions programs call. */
 V FFI_getenv(int n, V *a) {
   (void)n;
-  V p;
+  V p = {0};
   p.t = T_PTR;
   p.v.p = getenv((const char *)a[0].v.p);
   return p;
@@ -2198,19 +2216,19 @@ V FFI_unlink(int n, V *a) {
 V FFI_write(int n, V *a) {
   (void)n;
   return norm(T_ISIZE,
-              (u128)(i128)write((int)a[0].v.w, a[1].v.p, (size_t)a[2].v.w));
+              (u128)(i128)write((int)W(a[0]), a[1].v.p, (size_t)W(a[2])));
 }
 V FFI_memcmp(int n, V *a) {
   (void)n;
-  return norm(T_I32, (u128)(i128)memcmp(a[0].v.p, a[1].v.p, (size_t)a[2].v.w));
+  return norm(T_I32, (u128)(i128)memcmp(a[0].v.p, a[1].v.p, (size_t)W(a[2])));
 }
 V FFI_ponyint_hash_block(int n, V *a) {
   (void)n;
-  return usz(fnv(a[0].v.p, (size_t)a[1].v.w));
+  return usz(fnv(a[0].v.p, (size_t)W(a[1])));
 }
 V FFI_ponyint_hash_block64(int n, V *a) {
   (void)n;
-  return norm(T_U64, fnv(a[0].v.p, (size_t)a[1].v.w));
+  return norm(T_U64, fnv(a[0].v.p, (size_t)W(a[1])));
 }
 
 /* For boot/lib's files and time. */

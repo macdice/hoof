@@ -23,9 +23,11 @@ enum {
 typedef unsigned __int128 u128;
 typedef __int128 i128;
 struct Obj;
+/* A number's bits are in the word (u or i), or, past 64 bits, boxed
+   (big set, p pointing at 128 bits): values stay 16 bytes. */
 typedef struct {
-  uint32_t t;
-  union { u128 w; uint64_t u; int64_t i; double f; struct Obj *o; void *p; } v;
+  uint32_t t, big;
+  union { uint64_t u; int64_t i; double f; struct Obj *o; void *p; } v;
 } V;
 
 typedef struct Obj { uint32_t cls; uint32_t n; V f[]; } Obj;
@@ -67,6 +69,11 @@ V rt_and(V a, V b); V rt_or(V a, V b); V rt_xor(V a, V b);
 V rt_eq(V a, V b); V rt_ne(V a, V b);
 V rt_lt(V a, V b); V rt_le(V a, V b); V rt_gt(V a, V b); V rt_ge(V a, V b);
 V rt_neg(V a); V rt_not(V a);
+
+/* The heap (boot/gc.c): collected, conservatively. */
+void *gc_alloc(size_t n, int scan);
+void gc_root(void *p, size_t n);
+void gc_init(void *stack_base);
 
 /* Errors: a stack of handlers. */
 extern jmp_buf *rt_jb;

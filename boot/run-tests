@@ -8,8 +8,8 @@ for t in actors arith classes control destructure dispatch errors gcstress \
     gcviewpoint generics lambdas lambdas-generic propagate tupleref with; do
   d=tests/run/$t
   if LC_ALL=C $awk -f boot/pony2c.awk boot/rt.c $d/*.pony > $w/$t.c 2> $w/$t.log &&
-     ${CC:-cc} -w -Iboot -o $w/$t $w/$t.c boot/rt.c -lm >> $w/$t.log 2>&1 &&
-     timeout 20 $w/$t < /dev/null > $w/$t.out 2>&1 && cmp -s $d/expected $w/$t.out
+     ${CC:-cc} -w -Iboot -o $w/$t $w/$t.c boot/rt.c boot/gc.c -lm >> $w/$t.log 2>&1 &&
+     PONY2C_GC_MIN=${PONY2C_GC_MIN:-} timeout 20 $w/$t < /dev/null > $w/$t.out 2>&1 && cmp -s $d/expected $w/$t.out
   then pass=$((pass + 1)); else echo "FAIL $t ($w/$t.log)"; fail=$((fail + 1)); fi
 done
 echo "$pass passed, $fail failed"

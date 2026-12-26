@@ -119,12 +119,17 @@ tools/full-programs exe # ponyc's full-program tests (exe1: one worker;
 tools/self-host         # hoof built by hoof, then the tests with it
 tools/conformance       # the checker against the shared conformance suite
                         #   (tools/conformance rules: build/rules-check)
+boot/run-tests [AWK]    # the run tests boot/pony2c.awk handles, through C
 tools/bench             # benchmarks against ponyc (PONYC)
 tools/refresh-expected  # tests/run's expected outputs, from a reference
                         #   compiler (REF, default ponyc)
 ```
 
-Only the reference outputs and the benchmarks need ponyc itself.
+Only the reference outputs and the benchmarks need ponyc itself.  The
+GitHub workflow (.github/workflows/ci.yml) builds hoof with no Pony
+compiler, checks that hoof then builds itself byte for byte, runs all of
+these but the benchmarks (full-programs both ways), and checks that
+mawk, the one true awk, gawk --posix and busybox awk give the same C.
 tools/full-programs fetches ponyc 0.78.2's full-program tests (and the C
 headers their helpers include) from the same tarball as the packages.
 hoof's own sources are checked by hoof against the same packages
@@ -137,9 +142,9 @@ library), the Pony standard library, and the first time something to
 build it with:
 
 ```
-./build.sh                    # a hoof built before (build/hoof), else ponyc
-HOOF_BOOT=ponyc ./build.sh    # with ponyc 0.78.2
+./build.sh                    # a hoof built before (build/hoof), else awk
 HOOF_BOOT=awk ./build.sh      # with no Pony compiler: POSIX awk and cc
+HOOF_BOOT=ponyc ./build.sh    # with ponyc 0.78.2
 HOOF_BOOT=/path/to/hoof ./build.sh
 ```
 
@@ -151,12 +156,12 @@ breaks build/hoof itself, build it once with another compiler
 (`HOOF_BOOT=ponyc`).
 
 With awk, `boot/bootstrap.sh` translates hoof's sources to C with
-`boot/pony2c.awk` (POSIX awk: untyped, generics erased, a small runtime
-in `boot/rt.c` and the bits of `files` and `time` hoof uses in
-`boot/lib`), compiles that, and has the result compile hoof, which then
-compiles hoof again: the same hoof, byte for byte, in about six
-minutes.  It wants the Boehm collector's library (libgc) to stay within
-a few GB.  `boot/run-tests` runs the run tests the translator handles.
+`boot/pony2c.awk` (POSIX awk: untyped, generics erased but type
+arguments kept at run time, a small runtime in `boot/rt.c` with a
+mark-sweep collector in `boot/gc.c`, and the bits of `files` and `time`
+hoof uses in `boot/lib`), compiles that, and has the result compile
+hoof: the same hoof, byte for byte, in about six minutes and 5 GB.
+`boot/run-tests` runs the run tests the translator handles.
 
 The standard library is ponyc 0.78.2's `packages/` (BSD 2-clause).
 `build.sh` runs `tools/fetch-packages`, which downloads the release's
