@@ -1,11 +1,11 @@
 #!/bin/sh
 # tools/self-host: build hoof with build/hoof (stage 2), optionally
 # again with that (stage 3, which should be byte-for-byte the same), and
-# compile the run tests with the result.  Uses the packages tools/fetch-packages
-# fetched (PONYC_PKGS for others).
+# compile the run tests with the result.  Uses the standard library
+# tools/fetch-stdlib fetched (PONYC_PKGS for another).
 set -e
 cd "$(dirname "$0")/.."
-pkgs=${PONYC_PKGS:-$(pwd)/packages}
+pkgs=${PONYC_PKGS:-$(pwd)/ponyc-stdlib}
 export PONYPATH=$pkgs
 w=/tmp/hoof-self; mkdir -p $w
 echo "stage 2 (hoof built by hoof)"

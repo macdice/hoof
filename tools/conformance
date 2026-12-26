@@ -17,8 +17,8 @@ hoof's (strstr).
 
 FILTER is a regexp on the case's directory.  VERBOSE=1 lists the
 disagreements.  MIN=N fails (exit 1) if fewer than N agree.
-PONYC_SRC is ponyc 0.78.2's source, for its packages (default: those
-tools/fetch-packages fetched).
+PONYC_SRC is ponyc 0.78.2's source, for its standard library (default:
+the one tools/fetch-stdlib fetched).
 """
 import os, re, subprocess, sys, tempfile, shutil
 from collections import Counter
@@ -30,7 +30,7 @@ mode = sys.argv[1] if len(sys.argv) > 1 else 'hoof'
 filt = re.compile(sys.argv[2]) if len(sys.argv) > 2 else None
 verbose = os.environ.get('VERBOSE')
 pkgs = os.path.join(os.environ['PONYC_SRC'], 'packages') if 'PONYC_SRC' in os.environ \
-    else os.path.join(top, 'packages')
+    else os.path.join(top, 'ponyc-stdlib')
 small = os.path.join(spec, 'conformance', 'small')
 if mode == 'rules':
     # Built afresh, so it reads the rules as this hoof does.

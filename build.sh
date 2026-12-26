@@ -7,7 +7,7 @@
 # library, if it isn't here yet.
 set -e
 cd "$(dirname "$0")"
-tools/fetch-packages
+tools/fetch-stdlib
 mkdir -p build
 boot=${HOOF_BOOT:-}
 if [ -z "$boot" ]; then
@@ -21,8 +21,8 @@ case "$(basename "${boot%% *}")" in
       grep -v "^Building\|^Generating\|^ Reachability\|^ Selector\|^Verifying\|^Writing\|^Linking\|^ Algebraic\|^ Data\|^ Function\|^ Descriptors\|^Optimising\|^ Code\|^Building builtin\|^Merging\|^Emitting" || true
     ;;
   *)
-    # (--path for a hoof from before packages/ was looked in.)
-    HOOF_BUILTIN=$(pwd)/lib/builtin $boot --path "$(pwd)/packages" -o build/hoof.new "$@" src
+    # (--path for a hoof from before ponyc-stdlib/ was looked in.)
+    HOOF_BUILTIN=$(pwd)/lib/builtin $boot --path "$(pwd)/ponyc-stdlib" -o build/hoof.new "$@" src
     ;;
 esac
 test -x build/hoof.new

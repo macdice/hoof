@@ -15,13 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y mawk original-awk gawk busybox
-      - run: tools/fetch-packages
+      - run: tools/fetch-stdlib
       - name: The same C from each awk
         run: |
           printf '#!/bin/sh\nexec gawk --posix "$@"\n' > /tmp/gawk-posix
           printf '#!/bin/sh\nexec busybox awk "$@"\n' > /tmp/busybox-awk
           chmod +x /tmp/gawk-posix /tmp/busybox-awk
-          files="$(find src -name '*.pony' | sort) $(ls packages/collections/*.pony | grep -v _test)
+          files="$(find src -name '*.pony' | sort) $(ls ponyc-stdlib/collections/*.pony | grep -v _test)
             boot/lib/files/files.pony boot/lib/time/time.pony"
           for a in mawk original-awk /tmp/gawk-posix /tmp/busybox-awk; do
             LC_ALL=C $a -f boot/pony2c.awk boot/rt.c $files > /tmp/hawk-$(basename $a).c
@@ -37,7 +37,7 @@ jobs:
       - name: The proto-pony rule converter through hawk's translator
         run: |
           files="tools/rules2pony/main.pony $(ls src/rules/*.pony src/sexp/*.pony src/syntax/*.pony)
-            $(ls packages/collections/*.pony | grep -v _test) boot/lib/files/files.pony boot/lib/time/time.pony"
+            $(ls ponyc-stdlib/collections/*.pony | grep -v _test) boot/lib/files/files.pony boot/lib/time/time.pony"
           LC_ALL=C mawk -f boot/pony2c.awk boot/rt.c $files > /tmp/rules2pony.c
           cc -O2 -w -Iboot -o /tmp/rules2pony /tmp/rules2pony.c boot/rt.c boot/gc.c -lm
           cat rules/hoof.host spec/pony-0.78.2/pony-0.78.2.rules | /tmp/rules2pony > /tmp/cap_rules.pony
@@ -85,7 +85,7 @@ jobs:
         with:
           name: hoof
           path: build
-      - run: chmod +x build/hoof && tools/fetch-packages
+      - run: chmod +x build/hoof && tools/fetch-stdlib
       - run: ./run-tests
       - run: ./run-checks
       - run: ./run-parse
@@ -115,7 +115,7 @@ jobs:
           name: hoof
           path: build
       - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
-      - run: chmod +x build/hoof && tools/fetch-packages
+      - run: chmod +x build/hoof && tools/fetch-stdlib
       - run: tools/full-programs a64
       - name: On failure, the work directories
         if: failure()

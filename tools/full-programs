@@ -1,13 +1,13 @@
 #!/bin/sh
 # tools/full-programs [MODE] [TESTS]: run ponyc's full-program tests
 # (test/full-program-tests in ponyc's source, TESTS; by default those
-# `tools/fetch-packages tests` fetches) compiled by hoof,
+# `tools/fetch-stdlib tests` fetches) compiled by hoof,
 # checking each as ponyc's runner does: the exit code
 # (expected-exit-code.txt, else 0) and, when given, stdout exactly
 # (expected-stdout.txt), with stdin.txt and program-args.txt.
 #   MODE exe     hoof's back end and runtime, linked with libc (default),
-#                with ponyc 0.78.2's packages (PONYC_PKGS: by default
-#                those tools/fetch-packages fetched)
+#                with ponyc 0.78.2's standard library (PONYC_PKGS:
+#                by default the one tools/fetch-stdlib fetched)
 #        exe1    the same with one worker (HOOF_THREADS=1)
 #        a64     cross-compiled for aarch64 (aarch64-linux-gnu-gcc), run
 #                under qemu-aarch64
@@ -21,12 +21,12 @@
 mode=${1:-exe}
 tag=${FP_TAG:-$mode}
 here=$(cd "$(dirname "$0")/.." && pwd)
-"$here/tools/fetch-packages" tests
+"$here/tools/fetch-stdlib" tests
 tests=${2:-$here/build/ponyc-0.78.2/test/full-program-tests}
 w=/tmp/hoof-fp-work.$tag
 out=/tmp/hoof-fp.$tag
 rm -rf $w; mkdir -p $w; : > $out
-pkgs=${PONYC_PKGS:-$here/packages}
+pkgs=${PONYC_PKGS:-$here/ponyc-stdlib}
 ponyc=${PONYC:-ponyc}
 export PONYPATH=$pkgs
 flags=""; run=""; limit=30

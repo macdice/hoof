@@ -1,4 +1,4 @@
 build/
-packages/
+ponyc-stdlib/
 *.ll
 *.o

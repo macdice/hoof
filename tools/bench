@@ -5,12 +5,12 @@
 # them: the least CPU time (user + system) of RUNS (3) runs each.
 # Prints a table and the geometric mean of hoof's time over ponyc's.
 # PONYC: ponyc 0.78.2 (from PATH);
-# PONYC_PKGS: its packages (default: those tools/fetch-packages fetched); BENCH_THREADS: workers for both (default 1,
+# PONYC_PKGS: its standard library (default: tools/fetch-stdlib's); BENCH_THREADS: workers for both (default 1,
 # --ponymaxthreads); HOOF_FLAGS: more flags for hoof.  A program's
 # `flags` file holds flags for both (-D openssl_3.0.x for net).
 here=$(cd "$(dirname "$0")/.." && pwd)
 ponyc=${PONYC:-ponyc}
-pkgs=${PONYC_PKGS:-$(cd "$(dirname "$0")/.." && pwd)/packages}
+pkgs=${PONYC_PKGS:-$(cd "$(dirname "$0")/.." && pwd)/ponyc-stdlib}
 runs=${RUNS:-3}
 threads=${BENCH_THREADS:-1}
 w=/tmp/hoof-bench

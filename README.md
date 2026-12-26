@@ -24,16 +24,18 @@ taking hoof's arguments (`-o OUT PACKAGE`), such as another hoof or an
 interpreter of Pony (Shanks, schanks).
 
 Either way the result is the same `build/hoof`, byte for byte, and
-`./build.sh` uses it from then on.  The standard library (ponyc
-0.78.2's `packages/`) is downloaded on first build.
+`./build.sh` uses it from then on.
 
 ## Where things come from
 
-**From ponyc 0.78.2, unchanged:** the standard library, all Pony,
-downloaded on first build: builtin's types (String, Array, the numbers
-and the rest), collections, net, files, time, process, signals, term,
-strings, format, json, cli, itertools, math, random, encode, buffered,
-promises, pony_test, pony_bench and everything else in `packages/`.
+**From ponyc 0.78.2, unchanged:** the standard library's Pony sources
+and their licence, nothing else: builtin's types (String, Array, the
+numbers and the rest), collections, net, files, time, process, signals,
+term, strings, format, json, cli, itertools, math, random, encode,
+buffered, promises, pony_test, pony_bench and the rest.  The files, each
+with its SHA-256, are listed in `ponyc-stdlib.sha256`;
+`tools/fetch-stdlib` copies exactly those into `ponyc-stdlib/` on first
+build, from ponyc's release tarball or a ponyc source tree you name.
 
 **hoof's own, in Pony** (`lib/builtin`, joining builtin): the runtime,
 which ponyc has in C (libponyrt):
