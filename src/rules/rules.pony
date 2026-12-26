@@ -528,6 +528,7 @@ class RuleBook
     """A list's first element and the rest (sharing its elements)."""
     match v
     | let l: SList if l.items.size() > 0 =>
+      match l.rest | let r: SList => return (l.items(0)?, r) end
       let r: Array[SExp] val = l.items.trim(1)
       let tail_value: SExp =
         if r.size() == 0 then
@@ -815,7 +816,7 @@ class RuleBook
         let out = recover trn Array[SExp](ys.size() + 1) end
         out.push(x)
         for e in ys.values() do out.push(e) end
-        return SList(consume out, None, 0)
+        return SList.consed(consume out, l)
       end
       SList(recover val [as SExp: x] end, y, 0)
     else

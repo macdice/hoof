@@ -102,8 +102,10 @@ primitive RulesCheck
       if not seen then order.push(p) end
     end
     let main = try order(0)? else return None end
+    let key_of = {(p: Package box): String =>
+      if p is main then "$main" elseif p.is_builtin then "builtin" else p.path end }
     for p in order.values() do
-      let key = if p is main then "$main" elseif p.is_builtin then "builtin" else p.path end
+      let key = key_of(p)
       var mine = p is main
       for d in given.values() do
         if (d.size() > 0) and p.path.at(Path.clean(Path.abs(d))) then mine = true end
@@ -122,6 +124,13 @@ primitive RulesCheck
         let toks = Lexer(src).tokens()
         let parser = Parser(src, toks)
         try host.add_module(parser.module()?, src.path, key, mine) end
+        // The packages the file opens and its aliases, by their keys.
+        let opens = recover trn Array[String] end
+        for o in m.opened.values() do opens.push(key_of(o)) end
+        host.file_opens(src.path) = consume opens
+        let aliases = Map[String, String]
+        for (a, ap) in m.aliases.pairs() do aliases(a) = key_of(ap) end
+        host.file_uses(src.path) = aliases
       end
     end
     host.check_start()

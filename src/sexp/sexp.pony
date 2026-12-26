@@ -32,10 +32,22 @@ class val SList
   let items: Array[SExp] val
   let tail: (SExp | None)
   let line: USize
+  // Made by a cons onto a list: that list, which its rest is (so that the
+  // rest is the very list, as a node the host knows things about).
+  let rest: (SList | None)
+
   new val create(items': Array[SExp] val, tail': (SExp | None), line': USize) =>
     items = items'
     tail = tail'
     line = line'
+    rest = None
+
+  new val consed(items': Array[SExp] val, rest': SList) =>
+    """(X . REST), flat: REST's elements (its tail's too) after X."""
+    items = items'
+    tail = None
+    line = 0
+    rest = rest'
 
   fun size(): USize => items.size()
 

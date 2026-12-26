@@ -118,8 +118,10 @@ class RuleHost is Host
   // and each package's own (shanks-check--entities, --package-entities).
   let global: Map[String, SExp] = Map[String, SExp]
   let packages: Map[String, Map[String, SExp]] = Map[String, Map[String, SExp]]
-  // Each file's package aliases: alias to package.
+  // Each file's package aliases: alias to package; and the packages it
+  // opens (a use with no alias), by their keys in packages.
   let file_uses: Map[String, Map[String, String]] = Map[String, Map[String, String]]
+  let file_opens: Map[String, Array[String] val] = Map[String, Array[String] val]
   let path_keys: Map[String, SExp] = Map[String, SExp]
   let targets: MapIs[SList, SExp] = MapIs[SList, SExp]
   let sendable: SetIs[SList] = SetIs[SList]
@@ -362,6 +364,21 @@ class RuleHost is Host
         let es = packages(p.value)?
         if es.contains(short) then return es(short)? end
       end
+    end
+    // Then what the file opens, and builtin, before any other package's
+    // (a type of the same name in a package only another file uses).
+    // Last, the first definition anywhere (and object literals'): the
+    // rules also look at types written in other packages (an FFI
+    // declaration's) from here.
+    try
+      for k in file_opens((g("file")? as SStr).value)?.values() do
+        let es = packages(k)?
+        if es.contains(short) then return es(short)? end
+      end
+    end
+    try
+      let es = packages("builtin")?
+      if es.contains(short) then return es(short)? end
     end
     global.get_or_else(short, nilv())
 
