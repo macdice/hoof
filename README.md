@@ -15,7 +15,9 @@ HOOF_BOOT=ponyc ./build.sh    # with another Pony compiler or interpreter
 ```
 
 **hawk**, the hoof/awk bootstrapper (`boot/`), translates hoof to C
-with a POSIX awk script, compiles that, and has it compile hoof.
+with a POSIX awk script and compiles that.  The result is a proto-pony:
+it runs Pony with no type checking and no concurrency, and is only a
+stepping stone, good for compiling hoof once.
 
 **`HOOF_BOOT`** names any other way to run Pony: `ponyc`, or a command
 taking hoof's arguments (`-o OUT PACKAGE`), such as another hoof or an
