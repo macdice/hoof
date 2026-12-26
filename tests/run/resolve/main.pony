@@ -45,7 +45,8 @@ actor Listen is TCPListenerActor
     _out = out
     _server_auth = TCPServerAuth(auth)
     _connect_auth = connect_auth
-    _tcp_listener = TCPListener(auth, "localhost", "0", this)
+    // IPv4: hosts differ in whether localhost is ::1 first.
+    _tcp_listener = TCPListener(auth, "localhost", "0", this where ip_version = IP4)
 
   fun ref _listener(): TCPListener => _tcp_listener
 
