@@ -110,3 +110,5 @@ for d in $tests/*/; do
   echo "$name pass" >> $out
 done
 echo "$mode: $(grep -c ' pass$' $out) pass, $(grep -c ' compile-fail$' $out) don't compile, $(grep -c ' exit-' $out) wrong exit code, $(grep -c ' stdout-differs$' $out) wrong stdout, $(grep -c ' timeout$' $out) time out, $(grep -c ' skip' $out) skipped"
+# Failing if any test neither passed nor was skipped.
+[ "$(grep -vc ' pass$\| skip' $out)" -eq 0 ]

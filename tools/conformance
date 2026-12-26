@@ -16,8 +16,9 @@ hoof's (strstr).
   rules  build/rules-check: the rules run by hoof's interpreter
 
 FILTER is a regexp on the case's directory.  VERBOSE=1 lists the
-disagreements.  PONYC_SRC is ponyc 0.78.2's source, for its packages
-(default: those tools/fetch-packages fetched).
+disagreements.  MIN=N fails (exit 1) if fewer than N agree.
+PONYC_SRC is ponyc 0.78.2's source, for its packages (default: those
+tools/fetch-packages fetched).
 """
 import os, re, subprocess, sys, tempfile, shutil
 from collections import Counter
@@ -211,3 +212,5 @@ print('ponyc\'s result on %d of %d programs: accepts %d of %d, rejects %d of %d,
       good, total + counts['crash'], counts['accept-ok'], counts['accept'],
       counts['reject-ok'], counts['reject'], counts['errors-ok'], counts['errors'],
       counts['first-error-ok'], counts['first'], counts['crash']))
+if 'MIN' in os.environ and good < int(os.environ['MIN']):
+    sys.exit(1)

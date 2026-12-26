@@ -1,0 +1,81 @@
+# hoof's tests: built with no Pony compiler (POSIX awk and cc), then
+# built by itself (the same binary, byte for byte), then tested.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # boot/pony2c.awk in every awk at hand: the same C from each, and the
+  # run tests it handles.
+  awks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y mawk original-awk gawk busybox
+      - run: tools/fetch-packages
+      - name: The same C from each awk
+        run: |
+          printf '#!/bin/sh\nexec gawk --posix "$@"\n' > /tmp/gawk-posix
+          printf '#!/bin/sh\nexec busybox awk "$@"\n' > /tmp/busybox-awk
+          chmod +x /tmp/gawk-posix /tmp/busybox-awk
+          files="$(find src -name '*.pony' | sort) $(ls packages/collections/*.pony | grep -v _test)
+            boot/lib/files/files.pony boot/lib/time/time.pony"
+          for a in mawk original-awk /tmp/gawk-posix /tmp/busybox-awk; do
+            LC_ALL=C $a -f boot/pony2c.awk boot/rt.c $files > /tmp/hoof0-$(basename $a).c
+            cmp /tmp/hoof0-mawk.c /tmp/hoof0-$(basename $a).c
+            echo "$a: same C"
+          done
+      - run: boot/run-tests mawk
+      - run: boot/run-tests original-awk
+      - run: boot/run-tests /tmp/gawk-posix
+      - run: boot/run-tests /tmp/busybox-awk
+      - name: The run tests, collecting at every allocation
+        run: PONY2C_GC_MIN=0 boot/run-tests mawk
+
+  # build.sh with no compiler: awk, then hoof0 compiles hoof.
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh
+      - name: hoof built by hoof is the same, byte for byte
+        run: |
+          STAGE3=1 tools/self-host
+          cmp build/hoof build/hoof2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hoof
+          path: build/hoof
+
+  test:
+    needs: bootstrap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hoof
+          path: build
+      - run: chmod +x build/hoof && tools/fetch-packages
+      - run: ./run-tests
+      - run: ./run-checks
+      - run: ./run-parse
+      - run: ./run-rules
+      - run: MIN=1794 tools/conformance
+      - run: tools/full-programs exe
+
+  aarch64:
+    needs: bootstrap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hoof
+          path: build
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
+      - run: chmod +x build/hoof && tools/fetch-packages
+      - run: tools/full-programs a64
