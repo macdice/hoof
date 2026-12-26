@@ -27,6 +27,36 @@ Either way the result is the same `build/hoof`, byte for byte, and
 `./build.sh` uses it from then on.  The standard library (ponyc
 0.78.2's `packages/`) is downloaded on first build.
 
+## Where things come from
+
+**From ponyc 0.78.2, unchanged:** the standard library, all Pony,
+downloaded on first build: builtin's types (String, Array, the numbers
+and the rest), collections, net, files, time, process, signals, term,
+strings, format, json, cli, itertools, math, random, encode, buffered,
+promises, pony_test, pony_bench and everything else in `packages/`.
+
+**hoof's own, in Pony** (`lib/builtin`, joining builtin): the runtime,
+which ponyc has in C (libponyrt):
+
+- the scheduler: a worker thread per CPU, lock-free run queues with
+  work stealing, and each actor's messages in a
+  [Vyukov intrusive MPSC queue](https://www.1024cores.net/home/lock-free-algorithms/queues/intrusive-mpsc-node-based-queue);
+- garbage collection: a heap per actor, and objects shared between
+  actors counted by ORCA
+  ([Clebsch et al. 2015](https://www.doc.ic.ac.uk/~scd/icooolps15_GC.pdf);
+  [2017](https://www.doc.ic.ac.uk/~scd/ORCA_17.pdf)); cycles of actors
+  found when the program is idle, by a detector of hoof's own rather
+  than ponyc's
+  ([MAC](https://www.ponylang.io/media/papers/opsla237-clebsch.pdf));
+- the event layer (epoll, kqueue) and the C library calls behind files,
+  net, process and term.
+
+**hawk's own, in C, used once and thrown away** (`boot/`): values that
+carry their types, String, Array and the numbers, a conservative
+mark-sweep collector, behaviours run one at a time from a single queue,
+and the bits of files and time hoof needs (in Pony).  Of ponyc's
+library it uses only collections.
+
 ## Using
 
 ```
