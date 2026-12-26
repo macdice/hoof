@@ -122,6 +122,7 @@ class RuleHost is Host
   // opens (a use with no alias), by their keys in packages.
   let file_uses: Map[String, Map[String, String]] = Map[String, Map[String, String]]
   let file_opens: Map[String, Array[String] val] = Map[String, Array[String] val]
+  let file_packages: Map[String, String] = Map[String, String]
   let path_keys: Map[String, SExp] = Map[String, SExp]
   let targets: MapIs[SList, SExp] = MapIs[SList, SExp]
   let sendable: SetIs[SList] = SetIs[SList]
@@ -227,6 +228,8 @@ class RuleHost is Host
   fun ref add_module(m: Node box, file: String, package: String, mine: Bool) =>
     """The definitions of a module: the program's own if mine."""
     ast.aliases.clear()
+    ast.file = file
+    file_packages(file) = package
     let uses = Map[String, String]
     let mo = MoRec(file, package)
     for e in m.children.values() do
@@ -344,6 +347,15 @@ class RuleHost is Host
 
   fun ref find_entity(n: SExp): SExp =>
     let s = _sym_name(n)
+    // Where the name is written: a written type's own file, else the file
+    // being checked.
+    let file = match n
+      | let sy: SSym if ast.type_files.contains(sy) => try ast.type_files(sy)? else "" end
+      else try (g("file")? as SStr).value else "" end
+      end
+    let package = try file_packages(file)? else
+        match g.get_or_else("package", nilv()) | let p: SStr => p.value else "" end
+      end
     // (Lookups that miss are common: tested, not tried, as an error
     // costs far more than a test.)
     var dot: ISize = s.size().isize() - 1
@@ -352,28 +364,25 @@ class RuleHost is Host
     if dot >= 0 then
       try
         let alias: String = s.substring(0, dot)
-        let file = (g("file")? as SStr).value
-        let pkg = file_uses(file)?(alias)?
-        let es = packages(pkg)?
+        let es = packages(file_uses(file)?(alias)?)?
         if es.contains(short) then return es(short)? end
       end
     end
-    match g.get_or_else("package", nilv())
-    | let p: SStr if packages.contains(p.value) =>
+    if packages.contains(package) then
       try
-        let es = packages(p.value)?
+        let es = packages(package)?
         if es.contains(short) then return es(short)? end
       end
     end
     // Then what the file opens, and builtin, before any other package's
     // (a type of the same name in a package only another file uses).
-    // Last, the first definition anywhere (and object literals'): the
-    // rules also look at types written in other packages (an FFI
-    // declaration's) from here.
-    try
-      for k in file_opens((g("file")? as SStr).value)?.values() do
-        let es = packages(k)?
-        if es.contains(short) then return es(short)? end
+    // Last, the first definition anywhere (and object literals').
+    if file_opens.contains(file) then
+      try
+        for k in file_opens(file)?.values() do
+          let es = packages(k)?
+          if es.contains(short) then return es(short)? end
+        end
       end
     end
     try

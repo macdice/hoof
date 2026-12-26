@@ -28,6 +28,11 @@ class RuleAst
   // The type parameters in scope, innermost first: (NAME CONSTRAINT DEFAULT).
   var scope_tparams: Array[SExp] = Array[SExp]
   var _objects_made: USize = 0
+  // The file each written type's name is written in (by the name's own
+  // symbol), so that it means there what it means there, wherever the
+  // rules look at it from.
+  var file: String = ""
+  let type_files: MapIs[SSym, String] = MapIs[SSym, String]
 
   new create() => None
 
@@ -113,7 +118,9 @@ class RuleAst
         let pkg = _kid(n, 0)?
         let name = _kid(n, 1)?.text
         let full: String val = if _is_none(pkg) then name else pkg.text + "." + name end
-        let t = l3(sym("nom"), sym(full), _types(_kid(n, 2)?))
+        let s = SSym(full)
+        type_files(s) = file
+        let t = l3(sym("nom"), s, _types(_kid(n, 2)?))
         _cap_note(t, _kid(n, 3)?, _kid(n, 4)?)
       | "uniontype" => _tagged("union", n)
       | "isecttype" => _tagged("isect", n)
