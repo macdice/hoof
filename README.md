@@ -82,7 +82,9 @@ hoof [--check] [--emit ir|asm|obj|exe] [--target x86_64|aarch64]
 `make lsp` builds `build/hoof-lsp`, a language server: problems as you
 type (hoof's checker, on the unsaved text), the type of what's under
 the cursor, its declaration and docstring, going to definitions
-(the standard library's too) and an outline of the file.  In Emacs
+(the standard library's too), completion, signature help, references
+and renaming (across the program's packages), and an outline of the
+file.  In Emacs
 (29 or later) with eglot:
 
 ```elisp

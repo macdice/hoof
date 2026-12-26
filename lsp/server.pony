@@ -15,7 +15,12 @@ actor Server
   let _stdlib: String
   let _search: Array[String] val
   let _docs: Map[String, String] = Map[String, String]
+  // Each package's last analysis that parsed: the questions are asked
+  // of it while the text being typed doesn't.
   let _analyses: Map[String, Analysis] = Map[String, Analysis]
+  // Each package's program with all its packages typed, but the standard
+  // library's, made when uses of a name are asked for, until a change.
+  let _wide: Map[String, Analysis] = Map[String, Analysis]
   let _shown: Map[String, Set[String]] = Map[String, Set[String]]
   let _dirty: Set[String] = Set[String]
   var _gen: USize = 0
@@ -71,6 +76,11 @@ actor Server
     | "textDocument/hover" => _reply(o, _hover(params))
     | "textDocument/definition" => _reply(o, _definition(params))
     | "textDocument/documentSymbol" => _reply(o, _symbols(params))
+    | "textDocument/completion" => _reply(o, _complete(params))
+    | "textDocument/signatureHelp" => _reply(o, _signature(params))
+    | "textDocument/references" => _reply(o, _references(params))
+    | "textDocument/documentHighlight" => _reply(o, _highlight(params))
+    | "textDocument/rename" => _rename(o, params)
     else
       if o.contains("id") and not meth.at("$/") then
         _error(o, -32601, "hoof-lsp doesn't handle " + meth)
@@ -86,13 +96,21 @@ actor Server
           .update("save", JSONObject.update("includeText", false)))
         .update("hoverProvider", true)
         .update("definitionProvider", true)
-        .update("documentSymbolProvider", true))
+        .update("documentSymbolProvider", true)
+        .update("referencesProvider", true)
+        .update("documentHighlightProvider", true)
+        .update("renameProvider", true)
+        .update("signatureHelpProvider", JSONObject
+          .update("triggerCharacters", JSONArray.push("(").push(",")))
+        .update("completionProvider", JSONObject
+          .update("triggerCharacters", JSONArray.push("."))))
       .update("serverInfo", JSONObject.update("name", "hoof-lsp"))
 
   // ---- Checking ----
 
   fun ref _changed(path: String, text: String) =>
     _docs(path) = text
+    _wide.clear()
     _dirty.set(Path.dir(path))
     _schedule()
 
@@ -111,10 +129,10 @@ actor Server
   fun ref _check_dir(dir: String) =>
     let t0 = Time.nanos()
     let a = Analysis(_auth, _stdlib, _search, dir, _docs)
-    _analyses(dir) = a
+    if a.loaded or not _analyses.contains(dir) then _analyses(dir) = a end
     let ms = (Time.nanos() - t0) / 1_000_000
     _env.err.print("hoof-lsp: checked " + dir + " in " + ms.string() + " ms, "
-      + a.diags.size().string() + " problems")
+      + a.diags.size().string() + " problems, " + a.typers.size().string() + " methods")
     // The standard library (opened by going to a definition) is read,
     // not judged: hoof doesn't check it.
     if (dir + "/").at(Path.clean(_stdlib) + "/") then return end
@@ -186,6 +204,92 @@ actor Server
       else None
       end
     else None
+    end
+
+  fun ref _complete(params: JSONObject): JSONValue =>
+    try
+      (let a, let path, let line, let col) = _where(params)?
+      let text = try _docs(path)? else Files.read(_auth, path) end
+      JSONObject.update("isIncomplete", false)
+        .update("items", Complete(a, path, line)?.items(text, line, col))
+    else None
+    end
+
+  fun ref _wide_where(params: JSONObject): (Analysis, String, USize, USize) ? =>
+    (_, let path, let line, let col) = _where(params)?
+    let dir = Path.dir(path)
+    let a = try _wide(dir)? else
+        let t0 = Time.nanos()
+        let w = Analysis(_auth, _stdlib, _search, dir, _docs, true)
+        _env.err.print("hoof-lsp: typed " + dir + " and the packages it uses in "
+          + ((Time.nanos() - t0) / 1_000_000).string() + " ms, " + w.typers.size().string() + " methods")
+        _wide(dir) = w
+        w
+      end
+    if not a.loaded then error end
+    (a, path, line, col)
+
+  fun ref _signature(params: JSONObject): JSONValue =>
+    try
+      (let a, let path, let line, let col) = _where(params)?
+      let text = try _docs(path)? else Files.read(_auth, path) end
+      Complete(a, path, line)?.signature(text, line, col)
+    else None
+    end
+
+  fun ref _references(params: JSONObject): JSONValue =>
+    try
+      (let a, let path, let line, let col) = _wide_where(params)?
+      let decl = try ((params("context")? as JSONObject)("includeDeclaration")? as Bool) else true end
+      var out = JSONArray
+      for (p, l, c, n) in Query(a).references(path, line, col, decl).values() do
+        out = out.push(JSONObject.update("uri", Uri.from(p)).update("range", Pos.range(l, c, n)))
+      end
+      out
+    else None
+    end
+
+  fun ref _highlight(params: JSONObject): JSONValue =>
+    try
+      (let a, let path, let line, let col) = _where(params)?
+      var out = JSONArray
+      for (p, l, c, n) in Query(a).references(path, line, col).values() do
+        if p == path then out = out.push(JSONObject.update("range", Pos.range(l, c, n))) end
+      end
+      out
+    else None
+    end
+
+  fun ref _rename(req: JSONObject, params: JSONObject) =>
+    """
+    Every use of the name, in the editor's files and on disk, and its
+    declaration; none in the standard library, which isn't ours to change.
+    """
+    try
+      (let a, let path, let line, let col) = _wide_where(params)?
+      let name = params("newName")? as String
+      let refs = Query(a).references(path, line, col)
+      if refs.size() == 0 then
+        return _error(req, -32602, "nothing to rename here")
+      end
+      if not Rename.valid(name, refs, _docs, _auth) then
+        return _error(req, -32602, "'" + name + "' can't be that name")
+      end
+      let root: String val = Path.clean(_stdlib) + "/"
+      var changes = JSONObject
+      for (p, l, c, n) in refs.values() do
+        let dir: String val = p + "/"
+        if dir.at(root) then
+          return _error(req, -32602, "the standard library defines that")
+        end
+        let uri = Uri.from(p)
+        let edits = try changes(uri)? as JSONArray else JSONArray end
+        changes = changes.update(uri, edits.push(JSONObject
+          .update("range", Pos.range(l, c, n)).update("newText", name)))
+      end
+      _reply(req, JSONObject.update("changes", changes))
+    else
+      _reply(req, None)
     end
 
   fun ref _symbols(params: JSONObject): JSONValue =>

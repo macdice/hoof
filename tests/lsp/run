@@ -118,6 +118,61 @@ notify("textDocument/didChange", {"textDocument": {"uri": uri(ex), "version": 3}
     "contentChanges": [{"text": text}]})
 check("and taken out", diagnostics(uri(ex)) == [], None)
 
+# References, highlights, rename.
+def refs(line, col, decl=True):
+    p = at(ex, line, col)
+    p["context"] = {"includeDeclaration": decl}
+    r = request("textDocument/references", p)["result"] or []
+    return sorted((os.path.basename(x["uri"]), x["range"]["start"]["line"] + 1,
+                   x["range"]["start"]["character"] + 1) for x in r)
+got = refs(11, 5)
+check("references: local", got == [("main.pony", 10, 9), ("main.pony", 11, 5), ("main.pony", 12, 19)], got)
+got = refs(3, 7)
+check("references: field", got == [("main.pony", 3, 7), ("main.pony", 6, 5), ("main.pony", 6, 13), ("main.pony", 12, 21)], got)
+got = refs(4, 11, False)
+check("references: method, without its declaration", got == [("main.pony", 11, 7)], got)
+got = refs(1, 7)
+check("references: type", got == [("main.pony", 1, 7), ("main.pony", 10, 13)], got)
+r = request("textDocument/documentHighlight", at(ex, 4, 16))["result"]
+check("highlight: parameter", len(r) == 2, r)
+r = request("textDocument/rename", dict(at(ex, 3, 7), newName="total"))["result"]
+edits = r["changes"][uri(ex)] if r else []
+check("rename", len(edits) == 4 and all(e["newText"] == "total" for e in edits), r)
+r = request("textDocument/rename", dict(at(ex, 1, 7), newName="tally"))
+check("rename: a type keeps its capital", "error" in r, r)
+r = request("textDocument/rename", dict(at(ex, 12, 9), newName="output"))
+check("rename: not the standard library's", "error" in r, r)
+
+# Completion, while the text being typed doesn't parse.
+def complete(line, col):
+    r = request("textDocument/completion", at(ex, line, col))["result"]
+    return [i["label"] for i in r["items"]] if r else []
+
+broken = text.replace("    c.bump(2)\n", "    c.bump(2)\n    c.\n    env.out.\n    Coun\n")
+notify("textDocument/didChange", {"textDocument": {"uri": uri(ex), "version": 4},
+    "contentChanges": [{"text": broken}]})
+diagnostics(uri(ex))
+got = complete(12, 7)
+check("completion after a dot: fields and methods", "count" in got and "bump" in got, got)
+got = complete(13, 13)
+check("completion after a chain", "print" in got and "write" in got and "_stream" not in got, got)
+got = complete(14, 9)
+check("completion of names in scope", all(n in got for n in ["c", "env", "Counter", "String"]), got)
+broken = text.replace("    c.bump(2)\n", "    c.bump(2)\n    c.bump(\n    env.out.print(\"x\".add(\n")
+notify("textDocument/didChange", {"textDocument": {"uri": uri(ex), "version": 6},
+    "contentChanges": [{"text": broken}]})
+diagnostics(uri(ex))
+r = request("textDocument/signatureHelp", at(ex, 12, 12))["result"]
+sig = r["signatures"][0] if r else {}
+check("signature help", sig.get("label") == "fun ref bump(by: U32 = 1): U32"
+      and [p["label"] for p in sig.get("parameters", [])] == ["by: U32"]
+      and r["activeParameter"] == 0, r)
+r = request("textDocument/signatureHelp", at(ex, 13, 27))["result"]
+check("signature help, nested", r and "add(" in r["signatures"][0]["label"], r)
+notify("textDocument/didChange", {"textDocument": {"uri": uri(ex), "version": 5},
+    "contentChanges": [{"text": text}]})
+diagnostics(uri(ex))
+
 r = request("textDocument/nonesuch", {})
 check("unknown request", r.get("error", {}).get("code") == -32601, r)
 request("shutdown")

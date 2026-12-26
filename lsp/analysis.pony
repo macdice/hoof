@@ -53,10 +53,15 @@ class Analysis
   let prog: Program
   let typers: Array[Typer] = Array[Typer]
   let diags: Array[Diag] = Array[Diag]
+  var loaded: Bool = false   // whether the package parsed, and was typed
 
   new create(auth: FileAuth, stdlib: String, search: Array[String] val,
-    dir: String, docs: Map[String, String] box)
+    dir: String, docs: Map[String, String] box, wide: Bool = false)
   =>
+    """
+    With wide, every package the program loads but the standard
+    library's is typed (for the uses of a name in all of them).
+    """
     let loader = Loader(auth)
     for (path, text) in docs.pairs() do loader.overlay(path) = text end
     for d in search.values() do loader.search.push(d) end
@@ -64,9 +69,18 @@ class Analysis
     prog.hoofrt = false
     prog.libc = false
     if prog.load(dir, Path.join(stdlib, "builtin")) then
+      loaded = true
       // Generic code is typed (to answer questions about it) but, as
       // when compiling, judged only where it is used.
-      if Checker(prog, false, true, typers, false) then
+      let only = Array[Package]
+      let root: String val = Path.clean(stdlib) + "/"
+      for p in prog.packages.values() do
+        let d: String val = p.path + "/"
+        if (p is prog.main) or (wide and not p.is_builtin and not d.at(root)) then
+          only.push(p)
+        end
+      end
+      if Checker(prog, false, true, typers, false, only) then
         prog.errors.append(prog.missing)
       end
     end

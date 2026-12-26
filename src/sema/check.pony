@@ -8,19 +8,25 @@ primitive Checker
   benefit of the doubt.
   """
   fun apply(prog: Program, all: Bool = false, generic: Bool = false,
-    keep: (Array[Typer] | None) = None, generic_errors: Bool = true): Bool
+    keep: (Array[Typer] | None) = None, generic_errors: Bool = true,
+    only: (Array[Package] box | None) = None): Bool
   =>
     """
-    With `all`, every package loaded, not just the main one.  `keep`
-    collects each method's typer, with what it found (hoof-lsp asks it).
-    Without `generic_errors`, generic code is typed but not judged.
+    With `all`, every package loaded, not just the main one; with `only`,
+    those packages.  `keep` collects each method's typer, with what it
+    found (hoof-lsp asks it).  Without `generic_errors`, generic code is
+    typed but not judged.
     """
     let before = prog.errors.size()
     let pkgs = Array[Package]
-    if all then
-      for p in prog.packages.values() do pkgs.push(p) end
+    match only
+    | let o: Array[Package] box => for p in o.values() do pkgs.push(p) end
     else
-      match prog.main | let p: Package => pkgs.push(p) end
+      if all then
+        for p in prog.packages.values() do pkgs.push(p) end
+      else
+        match prog.main | let p: Package => pkgs.push(p) end
+      end
     end
     // Generic code (with `generic`) after the rest, so that what typing
     // it leaves behind can't change the verdicts on the rest.
