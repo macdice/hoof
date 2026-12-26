@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""
+hoof-lsp's tests: talk to the server as an editor would and check its
+answers.  Usage: tests/lsp/run [build/hoof-lsp]
+"""
+import json, os, select, subprocess, sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+top = os.path.dirname(os.path.dirname(here))
+server = sys.argv[1] if len(sys.argv) > 1 else os.path.join(top, "build/hoof-lsp")
+proc = subprocess.Popen([server], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, bufsize=0)
+buf = b""
+ids = 0
+fails = 0
+
+def send(o):
+    b = json.dumps(o).encode()
+    proc.stdin.write(b"Content-Length: %d\r\n\r\n" % len(b) + b)
+
+def read():
+    global buf
+    while True:
+        h = buf.find(b"\r\n\r\n")
+        if h >= 0:
+            n = int(buf[:h].split(b":")[1])
+            if len(buf) >= h + 4 + n:
+                m = json.loads(buf[h + 4:h + 4 + n])
+                buf = buf[h + 4 + n:]
+                return m
+        if not select.select([proc.stdout], [], [], 30)[0]:
+            sys.exit("FAIL: no answer from " + server)
+        buf += os.read(proc.stdout.fileno(), 65536)
+
+def request(method, params=None):
+    global ids
+    ids += 1
+    send({"jsonrpc": "2.0", "id": ids, "method": method, "params": params})
+    while True:
+        m = read()
+        if m.get("id") == ids:
+            return m
+
+def notify(method, params=None):
+    send({"jsonrpc": "2.0", "method": method, "params": params})
+
+def diagnostics(uri):
+    while True:
+        m = read()
+        if m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == uri:
+            return m["params"]["diagnostics"]
+
+def check(what, ok, got):
+    global fails
+    print(("ok   " if ok else "FAIL ") + what + ("" if ok else ": " + json.dumps(got)))
+    fails += 0 if ok else 1
+
+def uri(name):
+    return "file://" + os.path.join(here, name)
+
+def opened(name, text=None):
+    path = os.path.join(here, name)
+    notify("textDocument/didOpen", {"textDocument": {"uri": uri(name), "languageId": "pony",
+        "version": 1, "text": text if text is not None else open(path).read()}})
+    return diagnostics(uri(name))
+
+def at(name, line, col):
+    """Line and column from 1, as an editor shows them."""
+    return {"textDocument": {"uri": uri(name)}, "position": {"line": line - 1, "character": col - 1}}
+
+def hover(name, line, col):
+    r = request("textDocument/hover", at(name, line, col))["result"]
+    return r["contents"]["value"] if r else ""
+
+def definition(name, line, col):
+    r = request("textDocument/definition", at(name, line, col))["result"]
+    return (os.path.basename(r["uri"]), r["range"]["start"]["line"] + 1,
+            r["range"]["start"]["character"] + 1) if r else None
+
+r = request("initialize", {"processId": None, "rootUri": None, "capabilities": {}})
+caps = r["result"]["capabilities"]
+check("initialize", caps.get("hoverProvider") and caps.get("definitionProvider"), r)
+notify("initialized", {})
+
+d = opened("bad/main.pony")
+check("a problem, where it is", len(d) == 1 and d[0]["range"]["start"]["line"] == 2
+      and "String val is not a subtype of U32 val" in d[0]["message"], d)
+
+ex = "ex/main.pony"
+d = opened(ex)
+check("no problems", d == [], d)
+h = hover(ex, 11, 7)
+check("hover: method, signature and docstring",
+      "fun ref bump(by: U32 = 1): U32" in h and "Adds by." in h, h)
+check("hover: local", "let c: Counter iso" in hover(ex, 11, 5), hover(ex, 11, 5))
+h = hover(ex, 10, 14)
+check("hover: type and the constructor called",
+      "class Counter" in h and "Counts things." in h and "new iso create()" in h, h)
+check("hover: parameter", "param by: U32 val" in hover(ex, 4, 16), hover(ex, 4, 16))
+h = hover(ex, 12, 9)
+check("hover: field of a library type", "let out: OutStream" in h, h)
+check("definition: method", definition(ex, 11, 7) == ("main.pony", 4, 11), definition(ex, 11, 7))
+check("definition: local", definition(ex, 11, 5) == ("main.pony", 10, 9), definition(ex, 11, 5))
+check("definition: field", definition(ex, 12, 21) == ("main.pony", 3, 7), definition(ex, 12, 21))
+check("definition: into the standard library",
+      definition(ex, 9, 19) == ("env.pony", 4, 11), definition(ex, 9, 19))
+r = request("textDocument/documentSymbol", {"textDocument": {"uri": uri(ex)}})["result"]
+outline = [(s["name"], [c["name"] for c in s["children"]]) for s in r]
+check("outline", outline == [("Counter", ["count", "bump"]), ("Main", ["create"])], outline)
+
+# Unsaved changes: a problem typed in, then taken out again.
+text = open(os.path.join(here, ex)).read()
+notify("textDocument/didChange", {"textDocument": {"uri": uri(ex), "version": 2},
+    "contentChanges": [{"text": text.replace("c.bump(2)", 'c.bump("2")')}]})
+d = diagnostics(uri(ex))
+check("a problem typed in", len(d) == 1 and d[0]["range"]["start"]["line"] == 10, d)
+notify("textDocument/didChange", {"textDocument": {"uri": uri(ex), "version": 3},
+    "contentChanges": [{"text": text}]})
+check("and taken out", diagnostics(uri(ex)) == [], None)
+
+r = request("textDocument/nonesuch", {})
+check("unknown request", r.get("error", {}).get("code") == -32601, r)
+request("shutdown")
+notify("exit")
+check("exit", proc.wait(10) == 0, None)
+print("%d failed" % fails)
+sys.exit(1 if fails else 0)

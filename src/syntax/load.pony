@@ -18,11 +18,15 @@ class Loader
   // Files to add to the builtin package (hoof's runtime, when the builtin
   // package is another's, such as ponyc's).
   let builtin_extra: Array[String] = Array[String]
+  // Text to read in place of a file's (an editor's unsaved buffers), by
+  // the file's cleaned path.
+  let overlay: Map[String, String] = Map[String, String]
 
   new create(auth: FileAuth) =>
     _auth = auth
 
   fun ref parse_file(path: String, syntax: Bool = false): (Node | None) =>
+    try return parse_text(path, overlay(Path.clean(path))?, syntax) end
     let fp = FilePath(_auth, path)
     let text = match OpenFile(fp)
       | let f: File =>

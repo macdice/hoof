@@ -3,6 +3,11 @@
 build/hoof: $(shell find src -name '*.pony')
 	./build.sh
 
+# The language server, for editors.
+lsp: build/hoof-lsp
+build/hoof-lsp: build/hoof $(shell find lsp src -name '*.pony')
+	./build/hoof -o build/hoof-lsp lsp
+
 # The capability rules, from the shared rule file (with the converter
 # built by hoof itself, unchecked).
 rules: build/hoof spec/pony-0.78.2/pony-0.78.2.rules rules/hoof.host
@@ -16,4 +21,4 @@ test: build/hoof
 	./run-parse
 	./run-rules
 
-.PHONY: test rules
+.PHONY: test rules lsp

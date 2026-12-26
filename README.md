@@ -71,6 +71,23 @@ hoof [--check] [--emit ir|asm|obj|exe] [--target x86_64|aarch64]
      [--os linux|freebsd] [-D NAME] [--path DIR] [-O0] [-o OUT] PACKAGE
 ```
 
+## Editors
+
+`make lsp` builds `build/hoof-lsp`, a language server: problems as you
+type (hoof's checker, on the unsaved text), the type of what's under
+the cursor, its declaration and docstring, going to definitions
+(the standard library's too) and an outline of the file.  In Emacs
+(29 or later) with eglot:
+
+```elisp
+(add-to-list 'eglot-server-programs
+             '(ponylang-mode . ("/path/to/hoof/build/hoof-lsp")))
+```
+
+Any editor that speaks LSP over stdin and stdout can use it the same
+way.  It finds `ponyc-stdlib/` beside its `build/` (or `HOOF_STDLIB`),
+and other packages on `PONYPATH`.
+
 ## Tests
 
 ```
@@ -78,6 +95,7 @@ hoof [--check] [--emit ir|asm|obj|exe] [--target x86_64|aarch64]
 tools/full-programs exe       # ponyc's full-program tests
 STAGE3=1 tools/self-host      # hoof builds itself, byte for byte
 boot/run-tests                # hawk's translator
+make lsp && tests/lsp/run     # the language server
 ```
 
 More in [doc/](doc/).

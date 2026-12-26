@@ -2065,6 +2065,10 @@ class Typer
       match t
       | let tn: TNominal => return _type_value_nominal(n, tn)
       end
+      if abstract_params then
+        // In generic code itself: a new value of the parameter's type.
+        return TParam(tp, prog.tp_cap(tp, _scope), Eph.ephemeral())
+      end
     end
     _err(n, "can't find declaration of '" + name + "'")
     TError
