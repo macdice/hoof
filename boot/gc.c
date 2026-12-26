@@ -31,6 +31,11 @@ typedef struct Page {
 
 #define HDR ((sizeof(Page) + 15) & ~(size_t)15)
 
+/* Block sizes: multiples of 16 (a value's alignment), from 32 (an
+   object's header and one field); between powers of two, steps of a
+   quarter and a half, so a block wastes at most about a quarter of
+   itself.  The largest is a quarter of a page, so a page holds at least
+   three blocks; anything bigger gets pages of its own. */
 static const size_t sizes[] = {
   32, 48, 64, 80, 96, 128, 160, 192, 256, 320, 384, 512, 640, 768, 1024,
   1280, 1536, 2048, 2560, 3072, 4096, 5120, 6144, 8192, 10240, 12288,
@@ -58,6 +63,10 @@ static void *xmalloc(size_t n) {
   return p;
 }
 
+/* A page number's slot.  The multiplier is 2^64 divided by the golden
+   ratio (as in Fibonacci hashing), an odd number: multiplying by it
+   permutes the low bits and scatters them, so neighbouring pages, the
+   usual case, land in different slots spread over the table. */
 static size_t slot(uintptr_t k) { return (size_t)(k * 0x9E3779B97F4A7C15ULL) & (tcap - 1); }
 
 static void tput(uintptr_t k, Page *v);
