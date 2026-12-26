@@ -412,10 +412,11 @@ actor Main
     """Compile each package's .c files; the objects to link."""
     let objs = recover iso Array[String] end
     @system(("mkdir -p '" + cdir + "'").cstring())
-    for (hn, text) in g.exported_headers.pairs() do
-      _write(env, auth, Path.join(cdir, hn), text)
+    for hn in Sorted.keys[String](g.exported_headers).values() do
+      try _write(env, auth, Path.join(cdir, hn), g.exported_headers(hn)?) end
     end
-    for (cn, text) in g.c_sources.pairs() do
+    for cn in Sorted.keys[String](g.c_sources).values() do
+      let text = try g.c_sources(cn)? else continue end
       let cf: String val = Path.join(cdir, cn + ".c")
       _write(env, auth, cf, text)
       let o: String val = cf + ".o"

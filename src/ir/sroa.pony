@@ -1,4 +1,5 @@
 use "collections"
+use "../syntax"
 
 primitive ScalarObjects
   """
@@ -63,7 +64,8 @@ primitive ScalarObjects
       if not ok then continue end
       // A slot for each field, in the entry block.
       let slots = Map[String, Instr]
-      for (off, t) in fields.pairs() do
+      for off in Sorted.keys[String](fields).values() do
+        let t = try fields(off)? else continue end
         let s = f.instr("slot", "ptr")
         s.aux = t
         entry.instrs.unshift(s)

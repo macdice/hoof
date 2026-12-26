@@ -19,6 +19,10 @@ case "$(basename "${boot%% *}")" in
     # ponyc, stripped, without its progress lines.
     $boot --strip src -o build -b hoof.new "$@" 2>&1 |
       grep -v "^Building\|^Generating\|^ Reachability\|^ Selector\|^Verifying\|^Writing\|^Linking\|^ Algebraic\|^ Data\|^ Function\|^ Descriptors\|^Optimising\|^ Code\|^Building builtin\|^Merging\|^Emitting" || true
+    # That is ponyc's code: hoof compiles itself, for hoof's.
+    test -x build/hoof.new
+    HOOF_BUILTIN=$(pwd)/lib/builtin build/hoof.new --path "$(pwd)/ponyc-stdlib" -o build/hoof.2 src
+    mv build/hoof.2 build/hoof.new
     ;;
   *)
     # (--path for a hoof from before ponyc-stdlib/ was looked in.)

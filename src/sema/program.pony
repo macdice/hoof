@@ -7,6 +7,7 @@ class Package
   let path: String
   let node: Node
   let types: Map[String, Entity] = Map[String, Entity]
+  let declared: Array[Entity] = Array[Entity]   // types, in source order
   let modules: Array[Module] = Array[Module]
   var is_builtin: Bool = false
   // For the C files in its directory: `use "cdefine:X"` and
@@ -311,6 +312,7 @@ class Program
           end
           let e = Entity(ename, d, pkg, modl)
           pkg.types(ename) = e
+          pkg.declared.push(e)
           entities.push(e)
           _members(e)
         end

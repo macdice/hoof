@@ -945,7 +945,7 @@ class Gen
             end
           end
         end
-        for sel in dyn_selectors.values() do
+        for sel in Sorted.set(dyn_selectors).values() do
           let targs = try dyn_targs(sel)? else Array[Type] end
           let mend = try
               let sl = sel.find("/")?
@@ -1122,7 +1122,8 @@ class Gen
     // bare lambda type): compared element by element.
     ib.position(cross)
     let shapes = Map[String, Array[TupleBox]]
-    for tb in tuple_boxes.values() do
+    for tbk in Sorted.keys[TupleBox](tuple_boxes).values() do
+      let tb = try tuple_boxes(tbk)? else continue end
       var sk: String = ""
       for e in tb.ty.elems.values() do
         sk = sk + (match Types.lit(e)
@@ -1136,7 +1137,8 @@ class Gen
         end
       l.push(tb)
     end
-    for group in shapes.values() do
+    for sk in Sorted.keys[Array[TupleBox]](shapes).values() do
+      let group = try shapes(sk)? else continue end
       if group.size() < 2 then continue end
       for t1 in group.values() do
         for t2 in group.values() do
@@ -1183,7 +1185,8 @@ class Gen
       ib.ret(identical(ib, ib.load(r, x, info.box_off), ib.load(r, y, info.box_off), info.ty))
       ib.position(ino)
     end
-    for tb in tuple_boxes.values() do
+    for tbk in Sorted.keys[TupleBox](tuple_boxes).values() do
+      let tb = try tuple_boxes(tbk)? else continue end
       let yes = db.block("tuple")
       let no = db.block("next")
       db.cbr(db.cmp("icmp", "eq", d, db.sym(tb.desc())), yes, no)
@@ -1355,10 +1358,10 @@ class Gen
     var more = true
     while more do
       more = false
-      for (k, t) in tuple_tests.clone().pairs() do
+      for k in Sorted.keys[(TTuple, Array[Bool])](tuple_tests).values() do
         if not tdone.contains(k) then
           tdone.set(k)
-          (let tt, let skip) = t
+          (let tt, let skip) = try tuple_tests(k)? else continue end
           _tuple_test_fn(k, tt, skip)
           more = true
         end
@@ -1368,10 +1371,10 @@ class Gen
     var umore = true
     while umore do
       umore = false
-      for (k, u) in unbox_convs.clone().pairs() do
+      for k in Sorted.keys[(TTuple, Inst)](unbox_convs).values() do
         if not udone.contains(k) then
           udone.set(k)
-          (let tt, let ui) = u
+          (let tt, let ui) = try unbox_convs(k)? else continue end
           _unbox_conv_fn(k, tt, ui)
           umore = true
         end
@@ -1382,30 +1385,32 @@ class Gen
     var wmore = true
     while wmore do
       wmore = false
-      for (k, t) in walk_holders.clone().pairs() do
+      for k in Sorted.keys[Type](walk_holders).values() do
         if not wdone.contains(k) then
           wdone.set(k)
-          _walk_fn(k, t)
+          try _walk_fn(k, walk_holders(k)?) end
           wmore = true
         end
       end
-      for (k, t) in dyn_holders.clone().pairs() do
+      for k in Sorted.keys[Type](dyn_holders).values() do
         if not wdone.contains("$tdyn" + k) then
           wdone.set("$tdyn" + k)
-          _dyn_fn(k, t)
+          try _dyn_fn(k, dyn_holders(k)?) end
           wmore = true
         end
       end
-      for (k, w) in box_walks.clone().pairs() do
+      for k in Sorted.keys[(TupleBox, Type)](box_walks).values() do
         if not wdone.contains(k) then
           wdone.set(k)
-          (let wtb, let wh) = w
+          (let wtb, let wh) = try box_walks(k)? else continue end
           _box_walk_fn(k, wtb, wh)
           wmore = true
         end
       end
     end
-    for (k, t) in type_tests.pairs() do _type_test_fn(k, t) end
+    for k in Sorted.keys[Type](type_tests).values() do
+      try _type_test_fn(k, type_tests(k)?) end
+    end
     _box_fns()
     _main(main_t, env_t, main_create, env_create)
 

@@ -26,7 +26,7 @@ primitive Checker
     // it leaves behind can't change the verdicts on the rest.
     for abstract in (if generic then [false; true] else [false] end).values() do
       for p in pkgs.values() do
-        for e in p.types.values() do
+        for e in p.declared.values() do
           if abstract then None
           elseif (e.name == "Main") and (e.kind == Tk.k_actor()) then
             try
