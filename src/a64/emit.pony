@@ -820,6 +820,14 @@ class A64Func
     fpr(16, a)
     fpr(17, _a(i, 1))
     e("fcmp " + _fr(16, a.ty) + ", " + _fr(17, a.ty))
+    if i.aux == "one" then
+      // Ordered and unequal: less (mi) or greater (gt).
+      e("cset w11, mi")
+      e("cset w12, gt")
+      e("orr w11, w11, w12")
+      set_gpr(i, "x11")
+      return
+    end
     // (Unordered sets C and V: mi, ls, gt and ge are then false.)
     let cc = match i.aux
       | "oeq" => "eq" | "une" => "ne" | "olt" => "mi" | "ole" => "ls"

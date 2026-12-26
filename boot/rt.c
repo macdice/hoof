@@ -296,25 +296,22 @@ V rt_mod(V a, V b) {
 V rt_shl(V a, V b) {
   if (!is_num(a.t))
     return M_shl(a, 1, &b);
-  unsigned s = (unsigned)W(b);
-  if (s >= (unsigned)bits(a.t))
-    return norm(a.t, 0);
+  /* A count of the width or more is the width less one, as ponyc's. */
+  u128 s = W(b);
+  if (s >= (u128)bits(a.t))
+    s = bits(a.t) - 1;
   return norm(a.t, W(a) << s);
 }
 
 V rt_shr(V a, V b) {
   if (!is_num(a.t))
     return M_shr(a, 1, &b);
-  unsigned s = (unsigned)W(b);
+  u128 s = W(b);
   int bt = bits(a.t);
-  if (is_signed(a.t) || a.t == T_LIT) {
-    i128 x = (i128)W(a);
-    if (s >= (unsigned)bt)
-      return norm(a.t, x < 0 ? ~(u128)0 : 0);
-    return norm(a.t, (u128)(x >> s));
-  }
-  if (s >= (unsigned)bt)
-    return norm(a.t, 0);
+  if (s >= (u128)bt)
+    s = bt - 1;
+  if (is_signed(a.t) || a.t == T_LIT)
+    return norm(a.t, (u128)((i128)W(a) >> s));
   return norm(a.t, W(a) >> s);
 }
 
@@ -343,6 +340,9 @@ V rt_eq(V a, V b) {
   return M_eq(a, 1, &b);
 }
 V rt_ne(V a, V b) {
+  V x = a, y = b;
+  if (num2(&x, &y) && is_float(x.t)) /* NaN != anything is false */
+    return rt_bool(x.v.f < y.v.f || x.v.f > y.v.f);
   return rt_bool(!rt_truthy(rt_eq(a, b)));
 }
 
@@ -361,15 +361,15 @@ V rt_gt(V a, V b) {
   return M_gt(a, 1, &b);
 }
 V rt_le(V a, V b) {
-  if (num2(&a, &b))
-    return rt_bool(!lt128(b, a));
+  if (num2(&a, &b)) /* (with a NaN, false) */
+    return rt_bool(is_float(a.t) ? a.v.f <= b.v.f : !lt128(b, a));
   if (a.t == T_OBJ && a.v.o->cls == C_STRING)
     return rt_bool(!strlt(b, a));
   return M_le(a, 1, &b);
 }
 V rt_ge(V a, V b) {
   if (num2(&a, &b))
-    return rt_bool(!lt128(a, b));
+    return rt_bool(is_float(a.t) ? a.v.f >= b.v.f : !lt128(a, b));
   if (a.t == T_OBJ && a.v.o->cls == C_STRING)
     return rt_bool(!strlt(a, b));
   return M_ge(a, 1, &b);

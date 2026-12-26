@@ -188,7 +188,7 @@ class Intrinsics
       if is_float then Val(b().ins("fneg", r, [x]), st)
       else _bin("sub", r, f.c(r, "0"), x, st) end
     | "eq" => _cmp(is_float, "oeq", "eq", x, y, bool_t)
-    | "ne" => _cmp(is_float, "une", "ne", x, y, bool_t)
+    | "ne" => _cmp(is_float, "one", "ne", x, y, bool_t)   // NaN != x is false
     | "lt" => _cmp(is_float, "olt", if signed then "slt" else "ult" end, x, y, bool_t)
     | "le" => _cmp(is_float, "ole", if signed then "sle" else "ule" end, x, y, bool_t)
     | "gt" => _cmp(is_float, "ogt", if signed then "sgt" else "ugt" end, x, y, bool_t)
@@ -279,14 +279,12 @@ class Intrinsics
     Val(bb.ins("select", r, [z; f.c(r, "0"); res]), t)
 
   fun ref _shift(op: String, r: String, x: Operand, y: Operand, t: Type): Val =>
-    // Shifting by the width or more gives 0 (or the sign).
+    // A count of the width or more is the width less one, as ponyc's.
     let bb = b()
     let bits = Layout.bits(r)
     let big = bb.cmp("icmp", "uge", y, f.c(r, bits.string()))
     let amt = bb.ins("select", r, [big; f.c(r, (bits - 1).string()); y])
-    let v = bb.bin(op, r, x, amt)
-    if op == "ashr" then return Val(v, t) end
-    Val(bb.ins("select", r, [big; f.c(r, "0"); v]), t)
+    Val(bb.bin(op, r, x, amt), t)
 
   fun ref convert(v: Val, fr: String, tr: String, from_t: Type, to_t: Type,
     saturate: Bool = false): Val

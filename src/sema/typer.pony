@@ -3051,7 +3051,9 @@ class Typer
       match _binop_as_call(n, l, default_lit(lt), name, r)
       | let ct: Type => return ct
       end
-      _binop_target(n, l, default_lit(lt), name, r)?
+      let t = _binop_target(n, l, default_lit(lt), name, r)?
+      if checking then _shift_width(n, default_lit(lt), r) end
+      t
     else
       TError
     end
@@ -3142,6 +3144,33 @@ class Typer
     | Tk.op_ge() | Tk.eq_tilde() | Tk.ne_tilde() | Tk.lt_tilde()
     | Tk.le_tilde() | Tk.gt_tilde() | Tk.ge_tilde() => true
     else false
+    end
+
+  fun ref _shift_width(n: Node, lt: Type, r: Node) =>
+    """A machine word shifted by a literal of its width or more (ponyc's
+    code generation rejects it)."""
+    if not ((n.id == Tk.lshift()) or (n.id == Tk.rshift())
+      or (n.id == Tk.lshift_tilde()) or (n.id == Tk.rshift_tilde()))
+    then return end
+    match Types.lit(lt)
+    | let tn: TNominal if tn.ent.is_machine_word() and tn.ent.pkg.is_builtin =>
+      let bits = MachineWords.bits(tn.ent.name)
+      if (r.id == Tk.int()) and (bits > 0) then
+        try
+          if _int_text(r.text)? >= bits.u128() then
+            _err(r, "shift amount greater than type width")
+          end
+        end
+      end
+    end
+
+  fun _int_text(t: String): U128 ? =>
+    """A non-negative integer literal's value (decimal, 0x, 0b, with _)."""
+    let s: String ref = t.clone()
+    s.remove("_")
+    if s.at("0x") or s.at("0X") then s.substring(2).u128(16)?
+    elseif s.at("0b") or s.at("0B") then s.substring(2).u128(2)?
+    else s.u128()?
     end
 
   fun ref _op_name(k: U16, partial: Bool): String =>

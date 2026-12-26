@@ -2290,6 +2290,13 @@ class X86Func
       e("sete al")
       e("setnp cl")
       e("and al, cl")
+    | "one" =>
+      xmm("xmm0", a)
+      xmm("xmm1", b)
+      e(op + " xmm0, xmm1")
+      e("setne al")
+      e("setnp cl")
+      e("and al, cl")
     | "une" =>
       xmm("xmm0", a)
       xmm("xmm1", b)

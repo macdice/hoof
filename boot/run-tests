@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 awk=${1:-awk}; w=/tmp/pony2c-tests; mkdir -p $w
 pass=0; fail=0
 for t in actors arith classes control destructure dispatch errors gcstress \
-    gcviewpoint generics lambdas lambdas-generic propagate tupleref with; do
+    edges gcviewpoint generics lambdas lambdas-generic propagate tupleref with; do
   d=tests/run/$t
   if LC_ALL=C $awk -f boot/pony2c.awk boot/rt.c $d/*.pony > $w/$t.c 2> $w/$t.log &&
      ${CC:-cc} -w -Iboot -o $w/$t $w/$t.c boot/rt.c boot/gc.c -lm >> $w/$t.log 2>&1 &&
