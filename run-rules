@@ -24,7 +24,7 @@ grep -Ev "^(▷|⊑|⇝|≈|𝕊) " $w/check.log; echo "(listed in $w/check.log)
 # its judgment calls that depend on their arguments alone, asked of the
 # rule interpreter, and its host operations of capabilities and types,
 # asked of hoof's own (tools/replay-judgments, tools/replay-trace).
-TRACE=${TRACE:-spec/pony-0.78.2/pony-0.78.2.trace.xz}
+TRACE=${TRACE:-rules/pony-0.78.2.trace.xz}
 if [ -n "$TRACE" ]; then
   case "$TRACE" in *.xz) xz -dc "$TRACE" > $w/trace;; *) cp "$TRACE" $w/trace;; esac
   for t in replay-judgments replay-trace; do

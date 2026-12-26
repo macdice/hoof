@@ -37,6 +37,12 @@ with its SHA-256, are listed in `ponyc-stdlib.sha256`;
 `tools/fetch-stdlib` copies exactly those into `ponyc-stdlib/` on first
 build, from ponyc's release tarball or a ponyc source tree you name.
 
+**From [pony-semantics](https://github.com/macdice/pony-semantics),
+unchanged:** `spec/`, Pony 0.78.2 described as data (the type checker's
+rules, which `hoof --check` runs, the grammar, ponyc's messages and a
+conformance suite), shared with other implementations;
+`tools/sync-spec` copies it, noting the commit in `spec/SOURCE`.
+
 **hoof's own, in Pony** (`lib/builtin`, joining builtin): the runtime,
 which ponyc has in C (libponyrt):
 

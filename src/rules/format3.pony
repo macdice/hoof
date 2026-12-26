@@ -169,7 +169,8 @@ primitive Format3
     Each rule written as Redex writes one, the name after the line,
     `(rule P... ─── NAME C)` and the axiom `(rule ─── NAME C)`, in the
     older form with the name first, `(rule NAME P... ─── C)` and
-    `(rule NAME C)`, which the two may be mixed with.  A rule is of the
+    `(rule NAME C)`, which the two may be mixed with; and the sources of
+    judgments and rules left out.  A rule is of the
     newer form when the element after `rule` is a line or a list.
     """
     let out = recover trn Array[SExp] end
@@ -178,16 +179,32 @@ primitive Format3
       | let l: SList if _is_judgment(l) =>
         let items = recover trn Array[SExp] end
         for x in l.items.values() do
-          items.push(match x
-            | let r: SList if r.head_is("rule") => _name_first_rule(r)?
-            else x
-            end)
+          match x
+          | let r: SList if r.head_is("rule") => items.push(_name_first_rule(_unsourced(r))?)
+          | let r: SList if r.head_is("source") => None
+          else items.push(x)
+          end
         end
         out.push(SList(consume items, l.tail, l.line))
       else out.push(f)
       end
     end
     consume out
+
+  fun _unsourced(r: SList): SList =>
+    """
+    A rule without its `(source KIND TEXT...)`s (and a judgment without
+    its): where it comes from is for people, and means nothing to a
+    checker.
+    """
+    let items = recover trn Array[SExp] end
+    for x in r.items.values() do
+      match x
+      | let s: SList if s.head_is("source") => None
+      else items.push(x)
+      end
+    end
+    SList(consume items, r.tail, r.line)
 
   fun _name_first_rule(r: SList): SExp ? =>
     let newer = match r(1)?

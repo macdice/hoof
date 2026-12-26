@@ -1,24 +1,25 @@
 #!/bin/sh
-# tools/sync-spec [SHANKS]: copy the shared specification of Pony 0.78.2
-# (spec/pony-0.78.2: the rules, goals, grammar, trace, messages,
-# platforms, packages and the conformance suite; spec/*.md: the formats), which Shanks, schanks
-# and hoof each keep an identical copy of, from Shanks
-# (https://github.com/macdice/shanks), noting the commit in spec/SOURCE;
-# then regenerate src/sema/cap_rules.pony.  SHANKS is a checkout
-# (default: a fresh clone).  Run ./run-rules and tools/conformance after.
+# tools/sync-spec [CHECKOUT]: copy the description of Pony that hoof
+# reads (the rules, goals, grammar, messages, platforms, packages and the
+# conformance suite of ponyc 0.78.2, and the formats) into spec/, exactly
+# as it is in pony-semantics (https://github.com/macdice/pony-semantics),
+# its home, noting the commit in spec/SOURCE; then regenerate
+# src/sema/cap_rules.pony.  CHECKOUT is a checkout of pony-semantics
+# (default: a fresh clone).  spec/ is never edited here: a change is made
+# there.  Run ./run-rules and tools/conformance after.
 set -e
 cd "$(dirname "$0")/.."
 src=$1
 if [ -z "$src" ]; then
-  src=$(mktemp -d)/shanks
-  git clone -q --depth 1 https://github.com/macdice/shanks "$src"
+  src=$(mktemp -d)/pony-semantics
+  git clone -q --depth 1 https://github.com/macdice/pony-semantics "$src"
 fi
-rm -rf spec/pony-0.78.2
-cp -r "$src"/spec/pony-0.78.2 spec/
-# The formats, and what is common to every release.
-cp "$src"/spec/*.md spec/
+rm -rf spec
+mkdir spec
+cp "$src"/LICENSE "$src"/*.md spec/
+cp -r "$src"/pony-0.78.2 spec/
 commit=$(git -C "$src" rev-parse HEAD)
-printf 'https://github.com/macdice/shanks %s\n' "$commit" > spec/SOURCE
-echo "spec from Shanks $commit"
+printf 'https://github.com/macdice/pony-semantics %s\n' "$commit" > spec/SOURCE
+echo "spec from pony-semantics $commit"
 make -s rules
 git status --short spec src/sema/cap_rules.pony | head
